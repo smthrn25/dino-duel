@@ -97,7 +97,7 @@ export function animateTriceratops(m, state, t, k = 0, speed = 1) {
   P.head.rotation.set(0, 0, -0.12 + Math.sin(t * 0.9) * 0.04);
   P.head.position.x = 1.65;
   P.jaw.rotation.z = -0.03;
-  P.tail.forEach((s, i) => { s.rotation.y = Math.sin(t * 1.5 - i * 0.7) * (0.06 + i * 0.03); });
+  P.tail.forEach((s, i) => { s.rotation.y = Math.sin(t * 1.5 - i * 0.7) * (0.06 + i * 0.03); s.rotation.z = i === 0 ? 0.25 : 0.05; });
   P.legs.forEach((L) => { L.top.rotation.z = 0; L.knee.rotation.z = 0; });
 
   if (state === 'walk') {
@@ -127,6 +127,11 @@ export function animateTriceratops(m, state, t, k = 0, speed = 1) {
     P.hips.position.y = by + s * 0.35;
     P.hips.rotation.x = s * 0.15;
     P.legs.forEach((L) => { L.top.rotation.z = (L.front ? -1 : 1) * s * 0.35; });
+  } else if (state === 'jump') { // 跳躍：四腳收起
+    const s = Math.sin(Math.PI * k);
+    P.legs.forEach((L) => { L.top.rotation.z = (L.front ? -1 : 1) * s * 0.6; L.knee.rotation.z = (L.front ? 1 : -1) * s * 0.7; });
+    P.head.rotation.z += s * 0.15;
+    P.tail.forEach((seg, i) => { seg.rotation.z = (i === 0 ? 0.25 : 0.05) + s * 0.1; });
   } else if (state === 'hit') {
     const s = Math.sin(Math.PI * k);
     P.head.rotation.z += s * 0.3;

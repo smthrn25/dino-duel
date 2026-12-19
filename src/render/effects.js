@@ -1,45 +1,84 @@
 import * as THREE from 'three';
 
-// 命中特效：碎塊噴濺＋模型閃白
+// 特效：命中火花、重擊衝擊波、落地煙塵、模型閃白、腳下光圈
 export class Effects {
   constructor(scene) {
     this.scene = scene;
-    this.bits = [];
-    this.geo = new THREE.BoxGeometry(0.18, 0.18, 0.18);
-    this.mats = [0xffffff, 0xffd23f, 0xff8a3d].map((c) => new THREE.MeshBasicMaterial({ color: c }));
+    this.items = [];
     this.flashes = [];
+    this.sparkGeo = new THREE.OctahedronGeometry(0.16, 0);
+    this.dustGeo = new THREE.IcosahedronGeometry(0.35, 0);
+    this.sparkMats = [0xffffff, 0xffd36b, 0xff3d6e].map((c) => new THREE.MeshBasicMaterial({ color: c, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+    this.dustMat = new THREE.MeshBasicMaterial({ color: 0x8a7f74, transparent: true, opacity: 0.6, depthWrite: false });
+    for (const m of [...this.sparkMats, this.dustMat]) m.userData.outlineParameters = { visible: false };
   }
 
-  burst(x, y, z, count = 12, power = 6) {
-    for (let i = 0; i < count; i++) {
-      const m = new THREE.Mesh(this.geo, this.mats[i % 3]);
+  spawn(mesh, v, life, extra = {}) {
+    mesh.userData = { ...mesh.userData, v, life, max: life, ...extra };
+    this.scene.add(mesh);
+    this.items.push(mesh);
+  }
+
+  burst(x, y, z, heavy) {
+    const n = heavy ? 26 : 14, power = heavy ? 11 : 7;
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const m = new THREE.Mesh(this.sparkGeo, this.sparkMats[i % 3]);
       m.position.set(x, y, z);
-      const a = Math.random() * Math.PI * 2, up = 0.4 + Math.random();
-      m.userData.v = new THREE.Vector3(Math.cos(a) * power * Math.random(), up * power, Math.sin(a) * power * Math.random());
-      m.userData.life = 0.5 + Math.random() * 0.3;
-      this.scene.add(m);
-      this.bits.push(m);
+      this.spawn(m, new THREE.Vector3(Math.cos(a) * power * Math.random(), (0.3 + Math.random()) * power * 0.8, Math.sin(a) * power * Math.random()), 0.45 + Math.random() * 0.3, { gravity: 20, spin: 10 });
+    }
+    if (heavy) this.shockwave(x, z, 0xff3d6e);
+  }
+
+  shockwave(x, z, color = 0xffd36b) {
+    const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false });
+    mat.userData.outlineParameters = { visible: false };
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.8, 1.2, 40), mat);
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(x, 0.1, z);
+    this.spawn(ring, new THREE.Vector3(), 0.4, { grow: 9, fade: true, ownGeo: true });
+  }
+
+  dust(x, z, n = 8) {
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2;
+      const m = new THREE.Mesh(this.dustGeo, this.dustMat.clone());
+      m.position.set(x + Math.cos(a) * 1.2, 0.3, z + Math.sin(a) * 1.2);
+      this.spawn(m, new THREE.Vector3(Math.cos(a) * 3, 1, Math.sin(a) * 3), 0.5, { gravity: 2, fade: true, grow: 1.5 });
     }
   }
 
-  flash(model, duration = 0.12) {
-    this.flashes.push({ model, t: duration, d: duration });
+  flash(model, duration = 0.14) { this.flashes.push({ model, t: duration, d: duration }); }
+
+  // 腳下光圈：玩家金色、對手桃紅
+  makeHalo(color, radius) {
+    const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85, depthWrite: false });
+    mat.userData.outlineParameters = { visible: false };
+    const halo = new THREE.Mesh(new THREE.RingGeometry(radius, radius + 0.35, 40), mat);
+    halo.rotation.x = -Math.PI / 2;
+    halo.position.y = 0.06;
+    this.scene.add(halo);
+    return halo;
   }
 
   update(dt) {
-    this.bits = this.bits.filter((m) => {
-      m.userData.life -= dt;
-      m.userData.v.y -= 18 * dt;
-      m.position.addScaledVector(m.userData.v, dt);
-      m.rotation.x += dt * 8; m.rotation.y += dt * 6;
-      m.scale.setScalar(Math.max(0.01, m.userData.life * 1.6));
-      if (m.userData.life <= 0) { this.scene.remove(m); return false; }
+    this.items = this.items.filter((m) => {
+      const u = m.userData;
+      u.life -= dt;
+      if (u.gravity) u.v.y -= u.gravity * dt;
+      m.position.addScaledVector(u.v, dt);
+      if (u.spin) { m.rotation.x += dt * u.spin; m.rotation.y += dt * u.spin * 0.7; }
+      const k = Math.max(0, u.life / u.max);
+      if (u.grow) m.scale.setScalar(1 + (1 - k) * u.grow);
+      else m.scale.setScalar(Math.max(0.01, k * 1.4));
+      if (u.fade) m.material.opacity = k * 0.9;
+      if (u.life <= 0) { this.scene.remove(m); if (u.fade) m.material.dispose(); if (u.ownGeo) m.geometry.dispose(); return false; }
       return true;
     });
     this.flashes = this.flashes.filter((f) => {
       f.t -= dt;
       const v = Math.max(0, f.t / f.d);
-      for (const mat of f.model.userData.materials) mat.emissive?.setScalar(v * 0.8);
+      for (const mat of f.model.userData.materials) mat.emissive?.setScalar(v * 0.9);
       return f.t > 0;
     });
   }

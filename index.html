@@ -5,64 +5,95 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
-  <meta name="theme-color" content="#1b2a1b" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="theme-color" content="#0b0f2a" />
   <title>物種對決 Dino Duel</title>
 </head>
 <body>
+  <!-- 共用圖示 -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-bite" viewBox="0 0 24 24"><path fill="currentColor" d="M2 7l3.3 6L8.7 7l3.3 6 3.3-6 3.4 6L22 7v3.5l-3.3 6-3.4-6-3.3 6-3.3-6-3.4 6L2 10.5z"/></symbol>
+    <symbol id="i-stab" viewBox="0 0 24 24"><path fill="currentColor" d="M3 13l12-2.2V7l6 5-6 5v-3.8z"/></symbol>
+    <symbol id="i-swing" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" d="M4 17c3-9 11-11 16-6"/><path fill="currentColor" d="M21.5 6.5l-.5 6-5.5-2z"/></symbol>
+    <symbol id="i-charge" viewBox="0 0 24 24"><path fill="currentColor" d="M13 3l-1 7h7l-8 11 1-8H5z"/></symbol>
+    <symbol id="i-dodge" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" d="M3 8h5M2 12h6M3 16h5M10 12h10M15 7l5 5-5 5"/></symbol>
+    <symbol id="i-jump" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" d="M12 20V5M5.5 11.5L12 5l6.5 6.5"/><path stroke="currentColor" stroke-width="2.4" stroke-linecap="round" d="M7 21h10"/></symbol>
+    <symbol id="i-sound" viewBox="0 0 24 24"><path fill="currentColor" d="M4 9h4l5-4v14l-5-4H4z"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M16 8.5a5 5 0 010 7M18.5 6a8.5 8.5 0 010 12"/></symbol>
+    <symbol id="i-mute" viewBox="0 0 24 24"><path fill="currentColor" d="M4 9h4l5-4v14l-5-4H4z"/><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M16 9l5 6M21 9l-5 6"/></symbol>
+    <symbol id="i-exit" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" d="M6 6l12 12M18 6L6 18"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" d="M15 5l-7 7 7 7"/></symbol>
+  </svg>
+
   <div id="app">
     <canvas id="view"></canvas>
 
     <!-- 戰鬥 HUD -->
     <div id="hud" class="hidden">
-      <div class="hp left"><div class="name" id="p-name"></div><div class="bar"><div class="fill" id="p-hp"></div></div></div>
-      <div class="hp right"><div class="name" id="e-name"></div><div class="bar"><div class="fill" id="e-hp"></div></div></div>
+      <div class="plate left">
+        <div class="portrait" id="p-por"></div>
+        <div class="info"><div class="name" id="p-name"></div><div class="bar"><div class="lag" id="p-lag"></div><div class="fill" id="p-hp"></div></div></div>
+      </div>
+      <div class="plate right">
+        <div class="portrait" id="e-por"></div>
+        <div class="info"><div class="name" id="e-name"></div><div class="bar"><div class="lag" id="e-lag"></div><div class="fill" id="e-hp"></div></div></div>
+      </div>
       <div class="top-buttons">
-        <button class="icon" id="btn-exit" aria-label="離開">✕</button>
-        <button class="icon mute-toggle" aria-label="靜音">🔊</button>
+        <button class="icon" id="btn-exit" aria-label="離開"><svg><use href="#i-exit"/></svg></button>
+        <button class="icon mute-toggle" aria-label="靜音"><svg><use href="#i-sound"/></svg></button>
       </div>
       <div id="stick-zone"></div>
       <div id="stick"><div class="knob"></div></div>
       <div class="actions">
-        <button class="act light" data-action="light"><span id="lbl-light">輕攻擊</span></button>
-        <button class="act heavy" data-action="heavy"><span id="lbl-heavy">重攻擊</span></button>
-        <button class="act dodge" data-action="dodge">閃避</button>
+        <button class="act light" data-action="light"><svg><use id="ico-light" href="#i-bite"/></svg><span id="lbl-light">輕攻擊</span></button>
+        <button class="act heavy" data-action="heavy"><svg><use id="ico-heavy" href="#i-swing"/></svg><span id="lbl-heavy">重攻擊</span></button>
+        <button class="act dodge" data-action="dodge"><svg><use href="#i-dodge"/></svg><span>閃避</span><i class="cd"></i></button>
+        <button class="act jump" data-action="jump"><svg><use href="#i-jump"/></svg><span>跳躍</span><i class="cd"></i></button>
       </div>
+      <div id="foe-arrow"><div class="tri"></div></div>
       <div id="banner"></div>
+      <div id="floaters"></div>
     </div>
 
     <!-- 標題 -->
     <section id="screen-title" class="screen">
       <div class="title-block">
+        <div class="kicker">PREHISTORIC ARENA</div>
         <h1>物種對決</h1>
-        <p class="sub">DINO DUEL</p>
+        <div class="sub">DINO&nbsp;DUEL</div>
       </div>
       <div class="start-block">
-        <button class="big" id="btn-start">開始</button>
-        <p class="hint">左手拖曳移動・右手出招</p>
+        <button class="cta" id="btn-start">開始</button>
+        <p class="hint">左手拖曳移動　右手出招</p>
       </div>
     </section>
 
     <!-- 選物種 -->
     <section id="screen-select" class="screen hidden">
       <div class="select-top">
-        <button class="small" id="btn-back">← 返回</button>
+        <button class="ghost" id="btn-back"><svg><use href="#i-back"/></svg>返回</button>
         <h2>選擇你的恐龍</h2>
-        <button class="icon mute-toggle" aria-label="靜音">🔊</button>
+        <button class="icon mute-toggle" aria-label="靜音"><svg><use href="#i-sound"/></svg></button>
       </div>
       <div id="cards"></div>
-      <button class="big" id="btn-fight" style="flex:none">開戰 ▶</button>
+      <div class="select-bottom">
+        <div class="seg" id="difficulty" role="radiogroup" aria-label="難度"></div>
+        <button class="cta" id="btn-fight">開戰</button>
+      </div>
     </section>
 
     <!-- 結果 -->
     <section id="screen-result" class="screen hidden">
-      <h1 id="result-text"></h1>
-      <div class="row">
-        <button class="big" id="btn-again">再來一場</button>
-        <button class="big alt" id="btn-change">換恐龍</button>
+      <div class="result-card">
+        <div class="kicker" id="result-kicker"></div>
+        <h1 id="result-text"></h1>
+        <div class="row">
+          <button class="cta" id="btn-again">再來一場</button>
+          <button class="ghost big" id="btn-change">換恐龍</button>
+        </div>
       </div>
     </section>
 
-    <div id="rotate">請把手機轉成橫向 📱↻</div>
+    <div id="rotate"><div>請把手機轉成橫向</div></div>
   </div>
   <script type="module" src="./src/main.js"></script>
 </body>

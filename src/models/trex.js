@@ -103,7 +103,7 @@ export function animateTrex(trex, state, t, k = 0, speed = 1) {
   P.jaw.rotation.z = -0.05 - Math.max(0, breathe) * 0.04;
   P.hips.position.set(0, by + breathe * 0.02, 0);
   P.hips.rotation.set(0, 0, 0);
-  P.tail.forEach((s, i) => { s.rotation.y = Math.sin(t * 1.8 - i * 0.6) * (0.05 + i * 0.02); s.rotation.x = 0; });
+  P.tail.forEach((s, i) => { s.rotation.y = Math.sin(t * 1.8 - i * 0.6) * (0.05 + i * 0.02); s.rotation.x = 0; s.rotation.z = i === 0 ? 0.12 : -0.03; });
   P.legs.forEach(({ thigh, shin }) => { thigh.rotation.z = 0.35; shin.rotation.z = -0.85; });
 
   if (state === 'walk') {
@@ -134,6 +134,12 @@ export function animateTrex(trex, state, t, k = 0, speed = 1) {
     P.hips.position.y = by - s * 0.5;
     P.hips.rotation.x = s * 0.25;
     P.legs.forEach(({ thigh, shin }) => { thigh.rotation.z = 0.35 + s * 0.4; shin.rotation.z = -0.85 - s * 0.6; });
+  } else if (state === 'jump') { // 跳躍：收腿、尾巴上揚（高度由戰鬥邏輯的 y 控制）
+    const s = Math.sin(Math.PI * k);
+    P.legs.forEach(({ thigh, shin }) => { thigh.rotation.z = 0.35 + s * 0.7; shin.rotation.z = -0.85 - s * 0.9; });
+    P.tail.forEach((seg, i) => { seg.rotation.z = (i === 0 ? 0.12 : -0.03) + s * 0.08; });
+    P.torso.rotation.z += -s * 0.1;
+    P.jaw.rotation.z = -0.25 * s;
   } else if (state === 'hit') { // 被打：後仰
     const s = Math.sin(Math.PI * k);
     P.torso.rotation.z += s * 0.25;

@@ -1,5 +1,7 @@
+import { Group as THREE_Group } from 'three';
 import { buildTrex, animateTrex } from './trex.js';
 import { buildTriceratops, animateTriceratops } from './triceratops.js';
+import { mergeChildren } from '../render/merge.js';
 
 // 物種 → 模型。新增物種時：在 models/ 加一個檔案，並在這裡註冊
 export const MODELS = {
@@ -7,12 +9,18 @@ export const MODELS = {
   triceratops: { build: buildTriceratops, animate: animateTriceratops },
 };
 
-export function createModel(species) {
+// colors 可覆蓋預設配色（同種對打時對手換色）
+export function createModel(species, colors = species.colors) {
   const def = MODELS[species.model];
-  const obj = def.build(species.colors);
-  obj.userData.animate = (state, t, k, speed) => def.animate(obj, state, t, k, speed);
-  // 收集材質，被打中時閃白用
+  const inner = mergeChildren(def.build(colors)); // 合併零件，減少繪製次數
+  inner.scale.setScalar(species.scale ?? 1); // 真實體型比例
+  const obj = new THREE_Group();
+  obj.add(inner);
+  obj.userData.animate = (state, t, k, speed) => def.animate(inner, state, t, k, speed);
   obj.userData.materials = [];
-  obj.traverse((o) => { if (o.material && !obj.userData.materials.includes(o.material)) obj.userData.materials.push(o.material); });
+  obj.traverse((o) => {
+    if (o.isMesh) o.castShadow = true;
+    if (o.material && !obj.userData.materials.includes(o.material)) obj.userData.materials.push(o.material);
+  });
   return obj;
 }
