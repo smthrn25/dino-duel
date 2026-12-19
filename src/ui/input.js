@@ -1,10 +1,10 @@
 // 觸控輸入：左半邊任意處按下就出現虛擬搖桿，右下三顆按鈕
-// 也支援鍵盤（WASD / 方向鍵＋J K L），方便在電腦上測試
+// 也支援鍵盤（WASD / 方向鍵＋J 輕攻擊、K 重攻擊、L 閃避、空白鍵跳躍），方便在電腦上測試
 export class Input {
   constructor(root) {
     this.root = root;
     this.stick = { x: 0, y: 0 };
-    this.pressed = { light: false, heavy: false, dodge: false };
+    this.pressed = { light: false, heavy: false, dodge: false, jump: false };
     this.enabled = false;
     this.keys = new Set();
     this.stickId = null;
@@ -32,7 +32,7 @@ export class Input {
       btn.addEventListener('pointercancel', up);
     }
 
-    const KEY_ACTIONS = { KeyJ: 'light', KeyK: 'heavy', KeyL: 'dodge', Space: 'dodge' };
+    const KEY_ACTIONS = { KeyJ: 'light', KeyK: 'heavy', KeyL: 'dodge', Space: 'jump' };
     window.addEventListener('keydown', (e) => {
       this.keys.add(e.code);
       if (KEY_ACTIONS[e.code] && !e.repeat && this.enabled) this.pressed[KEY_ACTIONS[e.code]] = true;
@@ -78,7 +78,7 @@ export class Input {
     const ky = (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) - (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0);
     if (kx || ky) { const l = Math.hypot(kx, ky); x = kx / l; y = ky / l; }
     const out = { sx: this.enabled ? x : 0, sy: this.enabled ? y : 0, ...this.pressed };
-    this.pressed = { light: false, heavy: false, dodge: false };
+    this.pressed = { light: false, heavy: false, dodge: false, jump: false };
     return out;
   }
 

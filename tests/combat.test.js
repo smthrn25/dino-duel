@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SPECIES, ARENA_RADIUS } from '../src/data/species.js';
-import { createWorld, step, moveTotal } from '../src/game/combat.js';
+import { SPECIES, ARENA_RADIUS, OBSTACLES } from '../src/data/species.js';
+import { createWorld, step, moveTotal, obstacleClosest } from '../src/game/combat.js';
 import { createAI, aiInput } from '../src/game/ai.js';
 import { createRng } from '../src/game/rng.js';
 
@@ -56,6 +56,58 @@ test('閃避有冷卻時間', () => {
   assert.notEqual(w.fighters[1].state, 'dodge');
 });
 
+test('跳起來可以躲過貼地招式（甩尾）', () => {
+  const w = faceOff(3);
+  step(w, [{ ...idle, heavy: true }, idle], DT);
+  run(w, [idle, idle], SPECIES.trex.heavy.windup - 0.1);
+  step(w, [idle, { ...idle, jump: true }], DT);
+  run(w, [idle, idle], 0.9);
+  assert.equal(w.fighters[1].hp, SPECIES.triceratops.hp);
+});
+
+test('站著不跳就會被甩尾打到', () => {
+  const w = faceOff(3);
+  step(w, [{ ...idle, heavy: true }, idle], DT);
+  run(w, [idle, idle], 1.2);
+  assert.equal(w.fighters[1].hp, SPECIES.triceratops.hp - SPECIES.trex.heavy.damage);
+});
+
+test('沒有自動瞄準：背對對手咬不到', () => {
+  const w = faceOff(3);
+  w.fighters[0].facing = Math.PI; // 背對
+  step(w, [{ ...idle, light: true }, idle], DT);
+  run(w, [idle, idle], 0.7);
+  assert.equal(w.fighters[1].hp, SPECIES.triceratops.hp);
+});
+
+test('出招時推搖桿可以決定方向', () => {
+  const w = faceOff(3);
+  w.fighters[0].facing = Math.PI;
+  step(w, [{ mx: 1, mz: 0, light: true }, idle], DT);
+  run(w, [idle, idle], 0.7);
+  assert.equal(w.fighters[1].hp, SPECIES.triceratops.hp - SPECIES.trex.light.damage);
+});
+
+test('出招時還能移動', () => {
+  const w = faceOff(10);
+  step(w, [{ mx: 0, mz: 1, light: true }, idle], DT);
+  run(w, [{ mx: 0, mz: 1 }, idle], 0.4);
+  assert.ok(w.fighters[0].z > 0.5, `z=${w.fighters[0].z}`);
+  assert.equal(w.fighters[0].state, 'light');
+});
+
+test('穿不過障礙物', () => {
+  const w = createWorld(SPECIES.trex, SPECIES.triceratops);
+  const rock = OBSTACLES.find((o) => o.type === 'rock');
+  const f = w.fighters[0];
+  f.x = rock.x - rock.r - 3; f.z = rock.z;
+  run(w, [{ mx: 1, mz: 0 }, idle], 3);
+  for (const o of OBSTACLES) {
+    const c = obstacleClosest(o, f.x, f.z);
+    assert.ok(Math.hypot(f.x - c.x, f.z - c.z) >= o.r + f.species.radius - 0.05);
+  }
+});
+
 test('被打中會中斷對方蓄力', () => {
   const w = faceOff(3);
   step(w, [{ ...idle, light: true }, { ...idle, heavy: true }], DT); // 三角龍衝撞蓄力較久
@@ -80,10 +132,10 @@ test('血量歸零會倒下並決定勝負', () => {
   assert.equal(w.winner, 0);
 });
 
-function aiMatch(seed, a = SPECIES.trex, b = SPECIES.triceratops, level = 'normal') {
+function aiMatch(seed, a = SPECIES.trex, b = SPECIES.triceratops, levels = ['normal', 'normal']) {
   const rng = createRng(seed);
   const w = createWorld(a, b);
-  const ais = [createAI(rng, level), createAI(rng, level)];
+  const ais = [createAI(rng, levels[0]), createAI(rng, levels[1])];
   let t = 0;
   while (w.winner === null && t < 180) {
     step(w, [aiInput(ais[0], w, 0, DT), aiInput(ais[1], w, 1, DT)], DT);
@@ -96,16 +148,30 @@ test('同一個種子 → 同樣結果（可重現）', () => {
   assert.deepEqual(aiMatch(7), aiMatch(7));
 });
 
-test('AI 對打：每場都會分出勝負，時間合理，雙方勝率不失衡', () => {
-  let wins = [0, 0], total = 0;
+test('AI 對打：每場都會分出勝負，時間合理，暴龍與三角龍勝率不失衡', () => {
+  let trexWins = 0, total = 0;
   const N = 200;
   for (let s = 1; s <= N; s++) {
-    const r = aiMatch(s);
+    const swap = s % 2 === 0; // 輪流換邊
+    const r = swap ? aiMatch(s, SPECIES.triceratops, SPECIES.trex) : aiMatch(s);
     assert.notEqual(r.winner, null, `seed ${s} 3 分鐘沒打完`);
-    wins[r.winner]++; total += r.t;
+    if ((r.winner === 0) !== swap) trexWins++;
+    total += r.t;
   }
   const avg = total / N;
-  console.log(`  暴龍 ${wins[0]} 勝 / 三角龍 ${wins[1]} 勝，平均 ${avg.toFixed(1)} 秒`);
-  assert.ok(wins[0] / N > 0.3 && wins[0] / N < 0.7, '勝率應在 30%~70%');
+  console.log(`  暴龍 ${trexWins} 勝 / 三角龍 ${N - trexWins} 勝，平均 ${avg.toFixed(1)} 秒`);
+  assert.ok(trexWins / N > 0.35 && trexWins / N < 0.65, '勝率應在 35%~65%');
   assert.ok(avg > 15 && avg < 120, '平均一場應在 15~120 秒');
+});
+
+test('難度有差：困難 AI 大多會贏簡單 AI', () => {
+  let hardWins = 0;
+  const N = 60;
+  for (let s = 1; s <= N; s++) {
+    const swap = s % 2 === 0;
+    const r = aiMatch(s, SPECIES.trex, SPECIES.trex, swap ? ['easy', 'hard'] : ['hard', 'easy']);
+    if ((r.winner === 0) !== swap) hardWins++;
+  }
+  console.log(`  困難 vs 簡單：困難贏 ${hardWins}/${N}`);
+  assert.ok(hardWins / N > 0.7);
 });
