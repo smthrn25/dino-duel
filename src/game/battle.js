@@ -8,6 +8,18 @@ export const TYPE_CHART = {
   armored:  { predator: 1.25, swift: 0.8 },
 };
 
+// 可重現的亂數（mulberry32）：連線時雙方用同一個 seed 就會擲出同樣的結果
+export function createRng(seed) {
+  let a = seed >>> 0;
+  return function rng() {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
 export function createFighter(species) {
   return {
     species,
@@ -73,6 +85,83 @@ export function turnOrder(a, b, rng = Math.random) {
   const sb = b.species.stats.spd;
   if (sa === sb) return rng() < 0.5 ? [a, b] : [b, a];
   return sa > sb ? [a, b] : [b, a];
+}
+
+// ---- 隊伍制（3 隻輪流上場）----
+export function createTeam(speciesList) {
+  return { fighters: speciesList.map(createFighter), active: 0 };
+}
+
+export const activeOf = (team) => team.fighters[team.active];
+export const aliveCount = (team) => team.fighters.filter((f) => f.hp > 0).length;
+export const canSwitchTo = (team, i) => i !== team.active && team.fighters[i]?.hp > 0;
+
+// 下場時能力變化歸零（跟寶可夢一樣），避免「疊滿防禦再換人」的套路
+export function switchIn(team, index) {
+  const out = activeOf(team);
+  out.atkMod = 1;
+  out.defMod = 1;
+  out.evading = false;
+  team.active = index;
+  return activeOf(team);
+}
+
+/**
+ * 一整個回合的純邏輯。teams = [A, B]，actions = [A 的行動, B 的行動]
+ * 行動格式：{ type: 'move', id } 或 { type: 'switch', index }
+ * 換場一律先於招式；招式依速度決定順序。回傳事件列表給畫面依序播放。
+ */
+export function resolveTurn(teams, actions, rng = Math.random) {
+  const events = [];
+
+  for (const side of [0, 1]) {
+    const act = actions[side];
+    if (act.type !== 'switch') continue;
+    const prev = activeOf(teams[side]).species.name;
+    const next = switchIn(teams[side], act.index);
+    events.push({ type: 'switch', side, log: [`${prev} 退下，換 ${next.species.name} 上場！`] });
+  }
+
+  const movers = [0, 1].filter((side) => actions[side].type === 'move');
+  if (movers.length === 2) {
+    const [first] = turnOrder(activeOf(teams[0]), activeOf(teams[1]), rng);
+    if (first !== activeOf(teams[0])) movers.reverse();
+  }
+
+  for (const side of movers) {
+    const actor = activeOf(teams[side]);
+    const target = activeOf(teams[1 - side]);
+    if (actor.hp <= 0) continue;
+    const { log, damage } = resolveMove(actor, target, actions[side].id, rng);
+    events.push({ type: 'move', side, log, damage });
+    if (target.hp <= 0) {
+      events.push({ type: 'faint', side: 1 - side, log: [`${target.species.name} 倒下了！`] });
+      break;
+    }
+  }
+
+  return { events, winner: winnerOf(teams) };
+}
+
+// null = 還沒分出勝負；0 / 1 = 該方獲勝
+export function winnerOf(teams) {
+  if (aliveCount(teams[1]) === 0) return 0;
+  if (aliveCount(teams[0]) === 0) return 1;
+  return null;
+}
+
+// AI 補位：優先選能剋制對手現役的，其次血量多的
+export function aiPickReplacement(team, opponent) {
+  const foeType = activeOf(opponent).species.type;
+  const options = team.fighters
+    .map((f, i) => ({ f, i }))
+    .filter(({ f, i }) => i !== team.active && f.hp > 0);
+  options.sort((a, b) => {
+    const ma = TYPE_CHART[a.f.species.type]?.[foeType] ?? 1;
+    const mb = TYPE_CHART[b.f.species.type]?.[foeType] ?? 1;
+    return mb - ma || b.f.hp - a.f.hp;
+  });
+  return options[0]?.i ?? -1;
 }
 
 // 暫時的 AI：隨機選招，血量低時偏好攻擊招
