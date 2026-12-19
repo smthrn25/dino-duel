@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="theme-color" content="#1b2a1b" />
+  <title>物種對決 Dino Duel</title>
+  <style>
+    html, body { margin: 0; padding: 0; height: 100%; background: #1b2a1b; overflow: hidden; touch-action: none; }
+    #game { width: 100vw; height: 100vh; height: 100dvh; }
+    #rotate {
+      display: none; position: fixed; inset: 0; z-index: 10;
+      background: #1b2a1b; color: #e8f0d8; font: 20px/1.5 system-ui, sans-serif;
+      align-items: center; justify-content: center; text-align: center;
+    }
+    @media (orientation: portrait) and (max-width: 900px) { #rotate { display: flex; } }
+  </style>
+</head>
+<body>
+  <div id="game"></div>
+  <div id="rotate">請把手機轉成橫向 📱↻</div>
+  <script src="https://cdn.jsdelivr.net/npm/phaser@3.90.0/dist/phaser.min.js"></script>
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
