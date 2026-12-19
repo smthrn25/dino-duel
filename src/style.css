@@ -1,0 +1,75 @@
+:root { --fg: #f4f1e6; --accent: #f4d03f; --panel: rgba(20, 30, 18, 0.72); --green: #4f7a3a; }
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #1b2a1b; touch-action: none; overscroll-behavior: none;
+  font-family: -apple-system, system-ui, 'PingFang TC', 'Noto Sans TC', sans-serif; color: var(--fg); }
+#app { position: fixed; inset: 0; }
+#view { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.hidden { display: none !important; }
+button { font: inherit; color: inherit; border: none; cursor: pointer; touch-action: manipulation; }
+
+/* 共用按鈕：至少 64px 高 */
+.big { min-height: 64px; min-width: 220px; padding: 0 32px; font-size: 26px; font-weight: 700; border-radius: 18px;
+  background: var(--green); border: 3px solid var(--fg); box-shadow: 0 4px 0 rgba(0,0,0,.35); }
+.big:active { transform: translateY(3px); box-shadow: 0 1px 0 rgba(0,0,0,.35); }
+.big.alt { background: #6b5a3a; }
+.big:disabled { opacity: .4; }
+.small { min-height: 48px; padding: 0 18px; font-size: 18px; border-radius: 12px; background: var(--panel); border: 2px solid rgba(255,255,255,.6); }
+.icon { width: 48px; height: 48px; border-radius: 50%; font-size: 22px; background: var(--panel); border: 2px solid rgba(255,255,255,.6); }
+
+/* 畫面 */
+.screen { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+  padding: max(12px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }
+h1 { margin: 0; font-size: clamp(44px, 9vw, 84px); letter-spacing: 6px; text-shadow: 0 4px 0 rgba(0,0,0,.4), 0 0 24px rgba(0,0,0,.4); }
+h2 { margin: 0; font-size: 26px; text-shadow: 0 2px 4px rgba(0,0,0,.6); }
+.sub { margin: -10px 0 10px; letter-spacing: 8px; font-weight: 700; color: #e6dfb8; text-shadow: 0 2px 4px rgba(0,0,0,.6); }
+.hint { margin: 0; font-size: 15px; opacity: .9; text-shadow: 0 1px 3px #000; }
+.row { display: flex; gap: 16px; }
+#screen-result { background: rgba(0,0,0,.45); }
+#screen-title { justify-content: space-between; }
+#screen-title .title-block { text-align: center; }
+#screen-title .start-block { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+
+/* 選物種：卡片放兩側，中間留給 3D 模型 */
+#screen-select { justify-content: space-between; }
+.select-top { width: 100%; flex: none; display: flex; align-items: center; justify-content: space-between; }
+#cards { width: 100%; display: flex; justify-content: space-between; gap: 12px; flex: 1; min-height: 0; align-items: center; }
+.card { width: min(30vw, 250px); padding: 8px 12px; border-radius: 14px; background: var(--panel); border: 3px solid rgba(255,255,255,.35); text-align: left; }
+.card.selected { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(244,208,63,.35); }
+.card .n { font-size: 21px; font-weight: 800; line-height: 1.1; }
+.card .l { font-size: 12px; opacity: .7; font-style: italic; }
+.card .b { font-size: 12.5px; margin: 4px 0; line-height: 1.3; }
+.stat { display: flex; align-items: center; gap: 6px; font-size: 12px; margin-top: 1px; }
+.stat span { width: 34px; }
+.stat i { flex: 1; height: 7px; border-radius: 4px; background: rgba(255,255,255,.15); overflow: hidden; }
+.stat i b { display: block; height: 100%; background: var(--accent); }
+.card .moves { font-size: 12px; margin-top: 4px; opacity: .9; }
+
+/* HUD */
+#hud { position: absolute; inset: 0; pointer-events: none; }
+#hud > * { pointer-events: auto; }
+.hp { position: absolute; top: max(10px, env(safe-area-inset-top)); width: 34%; pointer-events: none !important; }
+.hp.left { left: max(16px, env(safe-area-inset-left)); }
+.hp.right { right: max(16px, env(safe-area-inset-right)); text-align: right; }
+.hp .name { font-weight: 800; font-size: 16px; text-shadow: 0 1px 3px #000; }
+.hp .bar { height: 14px; margin-top: 3px; border-radius: 8px; background: rgba(0,0,0,.5); border: 2px solid var(--fg); overflow: hidden; }
+.hp .fill { height: 100%; width: 100%; background: #58d68d; transition: width .2s; }
+.hp.right .fill { margin-left: auto; }
+.top-buttons { position: absolute; top: max(8px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); display: flex; gap: 10px; }
+#stick-zone { position: absolute; left: 0; top: 70px; bottom: 0; width: 50%; }
+#stick { position: absolute; width: 120px; height: 120px; margin: -60px 0 0 -60px; border-radius: 50%; background: rgba(255,255,255,.15);
+  border: 3px solid rgba(255,255,255,.5); left: 120px; bottom: auto; top: calc(100% - 110px); pointer-events: none !important; opacity: .55; }
+#stick.active { opacity: 1; }
+#stick .knob { position: absolute; left: 33px; top: 33px; width: 48px; height: 48px; border-radius: 50%; background: rgba(255,255,255,.7); }
+.actions { position: absolute; right: max(18px, env(safe-area-inset-right)); bottom: max(14px, env(safe-area-inset-bottom)); width: 220px; height: 190px; pointer-events: none !important; }
+.act { position: absolute; border-radius: 50%; font-weight: 800; color: #fff; background: rgba(0,0,0,.35); border: 3px solid rgba(255,255,255,.85);
+  text-shadow: 0 1px 3px #000; pointer-events: auto; }
+.act.down { background: rgba(244,208,63,.55); transform: scale(.94); }
+.act.light { right: 0; bottom: 0; width: 92px; height: 92px; font-size: 18px; }
+.act.heavy { right: 104px; bottom: 10px; width: 78px; height: 78px; font-size: 16px; }
+.act.dodge { right: 14px; bottom: 104px; width: 68px; height: 68px; font-size: 15px; }
+#banner { position: absolute; top: 38%; left: 0; right: 0; text-align: center; font-size: 72px; font-weight: 900; color: var(--accent);
+  text-shadow: 0 4px 0 rgba(0,0,0,.5); pointer-events: none !important; opacity: 0; transition: opacity .15s; }
+#banner.show { opacity: 1; }
+
+#rotate { display: none; position: fixed; inset: 0; z-index: 10; background: #1b2a1b; font-size: 20px; align-items: center; justify-content: center; }
+@media (orientation: portrait) and (max-width: 900px) { #rotate { display: flex; } }

@@ -1,77 +1,41 @@
-// 物種資料：之後加新物種只要在這裡加一筆
-// 數值都是暫定的平衡起點，不是古生物學事實
-// type 用於屬性相剋（見 src/game/battle.js 的 TYPE_CHART）
+// 物種與招式資料：平衡數值都在這裡，不要寫死在其他檔案
+// 單位：距離 = 公尺（場地半徑 12），時間 = 秒，角度 = 度
+// 招式時間軸：windup（蓄力，可被打斷）→ active（判定中）→ recovery（收招破綻）
+// 數值是遊戲平衡用的起點，不是古生物學事實
 
-export const SPECIES = [
-  {
+export const ARENA_RADIUS = 12;
+
+export const SPECIES = {
+  trex: {
     id: 'trex',
     name: '暴龍',
     latin: 'Tyrannosaurus rex',
-    type: 'predator',
-    color: 0xc0392b,
-    stats: { hp: 120, atk: 34, def: 14, spd: 10 },
-    moves: ['bite', 'roar', 'stomp'],
+    blurb: '猛獸型｜咬合力強，甩尾可掃一圈',
+    hp: 240,
+    speed: 4.6,        // 移動速度 m/s
+    turnRate: 9,       // 轉身速度 rad/s
+    radius: 1.2,       // 身體碰撞半徑
+    colors: { skin: 0x9c3b2b, belly: 0xd9a36a, stripe: 0x5e2318 },
+    model: 'trex',
+    light: { name: '咬擊', windup: 0.24, active: 0.16, recovery: 0.28, damage: 15, range: 2.6, arc: 80, knockback: 3, hitstun: 0.35, lunge: 1.0, sfx: 'bite' },
+    heavy: { name: '甩尾', windup: 0.36, active: 0.42, recovery: 0.45, damage: 22, range: 3.6, arc: 360, knockback: 8, hitstun: 0.6, lunge: 0, sfx: 'swing' },
+    dodge: { duration: 0.38, distance: 4.2, cooldown: 1.1, iframes: 0.28 },
   },
-  {
+  triceratops: {
     id: 'triceratops',
     name: '三角龍',
     latin: 'Triceratops',
-    type: 'armored',
-    color: 0x8e6e3e,
-    stats: { hp: 140, atk: 24, def: 26, spd: 7 },
-    moves: ['hornCharge', 'brace', 'stomp'],
+    blurb: '裝甲型｜血厚耐打，衝撞距離長',
+    hp: 300,
+    speed: 4.0,
+    turnRate: 7,
+    radius: 1.35,
+    colors: { skin: 0x8e6e3e, belly: 0xd8c18f, stripe: 0x5a4224, frillColor: 0xb5532f },
+    model: 'triceratops',
+    light: { name: '角刺', windup: 0.18, active: 0.15, recovery: 0.27, damage: 12, range: 2.9, arc: 60, knockback: 2.5, hitstun: 0.3, lunge: 0.8, sfx: 'stab' },
+    heavy: { name: '衝撞', windup: 0.5, active: 0.4, recovery: 0.45, damage: 28, range: 2.4, arc: 70, knockback: 10, hitstun: 0.65, lunge: 6.5, sfx: 'charge' },
+    dodge: { duration: 0.42, distance: 3.8, cooldown: 1.3, iframes: 0.3 },
   },
-  {
-    id: 'velociraptor',
-    name: '迅猛龍',
-    latin: 'Velociraptor',
-    type: 'swift',
-    color: 0x2e86c1,
-    stats: { hp: 95, atk: 30, def: 12, spd: 22 },
-    moves: ['slash', 'pounce', 'dodge'],
-  },
-  {
-    id: 'ankylosaurus',
-    name: '甲龍',
-    latin: 'Ankylosaurus',
-    type: 'armored',
-    color: 0x6c7a3c,
-    stats: { hp: 150, atk: 20, def: 32, spd: 5 },
-    moves: ['tailClub', 'brace', 'stomp'],
-  },
-  {
-    id: 'spinosaurus',
-    name: '棘龍',
-    latin: 'Spinosaurus',
-    type: 'predator',
-    color: 0x16a085,
-    stats: { hp: 115, atk: 30, def: 16, spd: 12 },
-    moves: ['bite', 'tailSwipe', 'roar'],
-  },
-  {
-    id: 'pteranodon',
-    name: '無齒翼龍',
-    latin: 'Pteranodon',
-    type: 'swift',
-    color: 0x9b59b6,
-    stats: { hp: 95, atk: 30, def: 12, spd: 24 },
-    moves: ['dive', 'dodge', 'slash'],
-  },
-];
-
-// 招式：power = 威力；effect = 特殊效果（在 battle.js 處理）
-export const MOVES = {
-  bite:       { name: '咬擊',   power: 1.3, accuracy: 0.9 },
-  stomp:      { name: '踐踏',   power: 1.0, accuracy: 1.0 },
-  roar:       { name: '咆哮',   power: 0,   accuracy: 1.0, effect: 'lowerAtk' },
-  hornCharge: { name: '角衝',   power: 1.25, accuracy: 0.9 },
-  brace:      { name: '堅守',   power: 0,   accuracy: 1.0, effect: 'raiseDef' },
-  slash:      { name: '利爪',   power: 1.0, accuracy: 0.95 },
-  pounce:     { name: '飛撲',   power: 1.4, accuracy: 0.75 },
-  dodge:      { name: '閃避',   power: 0,   accuracy: 1.0, effect: 'evade' },
-  tailClub:   { name: '尾錘',   power: 1.35, accuracy: 0.85 },
-  tailSwipe:  { name: '甩尾',   power: 1.1, accuracy: 0.95 },
-  dive:       { name: '俯衝',   power: 1.3, accuracy: 0.85 },
 };
 
-export const getSpecies = (id) => SPECIES.find((s) => s.id === id);
+export const SPECIES_LIST = Object.values(SPECIES);

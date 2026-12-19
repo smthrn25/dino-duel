@@ -4,23 +4,66 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
   <meta name="theme-color" content="#1b2a1b" />
   <title>物種對決 Dino Duel</title>
-  <style>
-    html, body { margin: 0; padding: 0; height: 100%; background: #1b2a1b; overflow: hidden; touch-action: none; }
-    #game { width: 100vw; height: 100vh; height: 100dvh; }
-    #rotate {
-      display: none; position: fixed; inset: 0; z-index: 10;
-      background: #1b2a1b; color: #e8f0d8; font: 20px/1.5 system-ui, sans-serif;
-      align-items: center; justify-content: center; text-align: center;
-    }
-    @media (orientation: portrait) and (max-width: 900px) { #rotate { display: flex; } }
-  </style>
 </head>
 <body>
-  <div id="game"></div>
-  <div id="rotate">請把手機轉成橫向 📱↻</div>
-  <script src="https://cdn.jsdelivr.net/npm/phaser@3.90.0/dist/phaser.min.js"></script>
+  <div id="app">
+    <canvas id="view"></canvas>
+
+    <!-- 戰鬥 HUD -->
+    <div id="hud" class="hidden">
+      <div class="hp left"><div class="name" id="p-name"></div><div class="bar"><div class="fill" id="p-hp"></div></div></div>
+      <div class="hp right"><div class="name" id="e-name"></div><div class="bar"><div class="fill" id="e-hp"></div></div></div>
+      <div class="top-buttons">
+        <button class="icon" id="btn-exit" aria-label="離開">✕</button>
+        <button class="icon mute-toggle" aria-label="靜音">🔊</button>
+      </div>
+      <div id="stick-zone"></div>
+      <div id="stick"><div class="knob"></div></div>
+      <div class="actions">
+        <button class="act light" data-action="light"><span id="lbl-light">輕攻擊</span></button>
+        <button class="act heavy" data-action="heavy"><span id="lbl-heavy">重攻擊</span></button>
+        <button class="act dodge" data-action="dodge">閃避</button>
+      </div>
+      <div id="banner"></div>
+    </div>
+
+    <!-- 標題 -->
+    <section id="screen-title" class="screen">
+      <div class="title-block">
+        <h1>物種對決</h1>
+        <p class="sub">DINO DUEL</p>
+      </div>
+      <div class="start-block">
+        <button class="big" id="btn-start">開始</button>
+        <p class="hint">左手拖曳移動・右手出招</p>
+      </div>
+    </section>
+
+    <!-- 選物種 -->
+    <section id="screen-select" class="screen hidden">
+      <div class="select-top">
+        <button class="small" id="btn-back">← 返回</button>
+        <h2>選擇你的恐龍</h2>
+        <button class="icon mute-toggle" aria-label="靜音">🔊</button>
+      </div>
+      <div id="cards"></div>
+      <button class="big" id="btn-fight" style="flex:none">開戰 ▶</button>
+    </section>
+
+    <!-- 結果 -->
+    <section id="screen-result" class="screen hidden">
+      <h1 id="result-text"></h1>
+      <div class="row">
+        <button class="big" id="btn-again">再來一場</button>
+        <button class="big alt" id="btn-change">換恐龍</button>
+      </div>
+    </section>
+
+    <div id="rotate">請把手機轉成橫向 📱↻</div>
+  </div>
   <script type="module" src="./src/main.js"></script>
 </body>
 </html>
