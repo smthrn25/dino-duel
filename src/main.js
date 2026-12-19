@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { OutlineEffect } from 'three/addons/effects/OutlineEffect.js';
 import './style.css';
-import { SPECIES, SPECIES_LIST, ALT_COLORS } from './data/species.js';
+import { SPECIES, SPECIES_LIST, ALT_COLORS, RULES } from './data/species.js';
 import { createWorld, step, actionProgress } from './game/combat.js';
 import { createAI, aiInput, DIFFICULTY } from './game/ai.js';
 import { createRng } from './game/rng.js';
@@ -16,6 +16,7 @@ const $ = (s) => document.querySelector(s);
 const DT = 1 / 60;
 const DIFF_KEY = 'dino-duel-difficulty';
 const ICONS = { bite: 'i-bite', stab: 'i-stab', swing: 'i-swing', charge: 'i-charge' };
+
 
 // ---- three.js 基本設定 ----
 const canvas = $('#view');
@@ -55,6 +56,7 @@ const game = {
   halos: [],
   ai: null,
   t: 0, modeT: 0, acc: 0, shake: 0, stepTimer: 0,
+  slowmo: 0,            // 擊倒最後一下的慢動作（剩餘秒數，真實時間）
 };
 
 function clearModels() {
@@ -97,15 +99,16 @@ function showPreview() {
 }
 
 function renderCards() {
-  const max = { hp: 320, speed: 8, light: 20, heavy: 32 };
+  const max = { hp: 380, speed: 8, combo: 45, heavy: 30 };
   $('#cards').innerHTML = '';
   SPECIES_LIST.forEach((s) => {
     const el = document.createElement('button');
     el.className = 'card' + (s.id === game.pick ? ' selected' : '');
     const bar = (label, v, m) => `<div class="stat"><span>${label}</span><i><b style="width:${Math.round((v / m) * 100)}%"></b></i></div>`;
-    el.innerHTML = `<div class="tag">已選擇</div><div class="n">${s.name}</div><div class="l">${s.latin}</div><div class="b">${s.blurb}</div>
-      ${bar('血量', s.hp, max.hp)}${bar('速度', s.speed, max.speed)}${bar('輕攻', s.light.damage, max.light)}${bar('重攻', s.heavy.damage, max.heavy)}
-      <div class="moves"><span>${s.light.name}</span><span>${s.heavy.name}</span></div>`;
+    const comboDmg = s.combo.reduce((a, m) => a + m.damage, 0);
+    el.innerHTML = `<div class="tag">已選擇</div><div class="n">${s.name}</div><div class="l">${s.latin}｜${s.role}</div><div class="b">${s.blurb}</div>
+      ${bar('血量', s.hp, max.hp)}${bar('速度', s.speed, max.speed)}${bar('連段', comboDmg, max.combo)}${bar('重攻', s.heavy.damage, max.heavy)}
+      <div class="moves"><span>${s.heavy.name}</span><span>${s.grab.name}</span><span>★${s.special.name}</span></div>`;
     el.addEventListener('click', () => {
       sfx.play('ui');
       game.pick = s.id;
@@ -153,9 +156,11 @@ function startFight(sameFoe = false) {
   $('#e-name').textContent = `${foe.name}${mirror ? '（異色）' : ''}・${DIFFICULTY[game.difficulty].label}`;
   $('#p-por').textContent = me.name[0];
   $('#e-por').textContent = foe.name[0];
-  $('#lbl-light').textContent = me.light.name;
+  $('#lbl-light').textContent = me.combo[0].name;
   $('#lbl-heavy').textContent = me.heavy.name;
-  $('#ico-light').setAttribute('href', `#${ICONS[me.light.sfx] ?? 'i-bite'}`);
+  $('#lbl-grab').textContent = me.grab.name;
+  $('#lbl-special').textContent = me.special.name;
+  $('#ico-light').setAttribute('href', `#${ICONS[me.combo[0].sfx] ?? 'i-bite'}`);
   $('#ico-heavy').setAttribute('href', `#${ICONS[me.heavy.sfx] ?? 'i-swing'}`);
   updateHud(true);
   show(null);
@@ -177,17 +182,22 @@ function updateHud(instant = false) {
 }
 
 function updateCooldowns() {
-  const p = game.world.fighters[0];
-  const s = p.species;
-  $('.act.dodge .cd').style.transform = `scaleY(${p.dodgeCd / s.dodge.cooldown})`;
-  $('.act.jump .cd').style.transform = `scaleY(${p.jumpCd / (s.jump.cooldown + s.jump.duration)})`;
+  const [p, e] = game.world.fighters;
+  $('.act.guard .cd').style.transform = `scaleY(${p.dodgeCd / p.species.dodge.cooldown})`;
+  const pr = p.energy / RULES.energyMax, er = e.energy / RULES.energyMax;
+  $('#p-en').style.width = `${pr * 100}%`;
+  $('#e-en').style.width = `${er * 100}%`;
+  $('#p-en').parentElement.classList.toggle('full', pr >= 1);
+  $('#e-en').parentElement.classList.toggle('full', er >= 1);
+  $('.act.special').classList.toggle('ready', pr >= 1);
+  $('.act.special .charge').style.height = `${pr * 100}%`;
 }
 
 const v3 = new THREE.Vector3();
-function floater(x, y, z, text, heavy) {
+function floater(x, y, z, text, kind = '') {
   v3.set(x, y, z).project(camera);
   const el = document.createElement('div');
-  el.className = 'floater' + (heavy ? ' heavy' : '');
+  el.className = 'floater' + (kind ? ` ${kind}` : '');
   el.textContent = text;
   el.style.left = `${(v3.x * 0.5 + 0.5) * window.innerWidth}px`;
   el.style.top = `${(-v3.y * 0.5 + 0.5) * window.innerHeight}px`;
@@ -232,27 +242,65 @@ syncMute();
 function animateFighter(model, f, t) {
   model.position.set(f.x, f.y, f.z);
   model.rotation.y = -f.facing;
-  model.userData.animate(f.state, t, actionProgress(f), f.moveSpeed);
+  model.userData.animate(f.state, t, actionProgress(f), f.moveSpeed, { step: f.comboStep, time: f.t });
 }
 
 function handleEvents(events) {
   const w = game.world;
+  const H = (i) => 2 * (w.fighters[i].species.scale ?? 1);
   for (const ev of events) {
     const f = w.fighters[ev.who];
-    if (ev.type === 'attack') sfx.play(ev.sfx, { volume: ev.who === 0 ? 1 : 0.8 });
-    if (ev.type === 'dodge') { sfx.play('dodge', { volume: 0.7 }); fx.dust(f.x, f.z, 5); }
-    if (ev.type === 'jump') sfx.play('dodge', { volume: 0.6, rate: 0.8 });
-    if (ev.type === 'land') { sfx.play('step', { volume: 0.7 }); fx.dust(f.x, f.z, 8); }
-    if (ev.type === 'hit') {
-      const t = w.fighters[ev.target];
-      fx.burst(ev.x, 2 * (t.species.scale ?? 1), ev.z, ev.heavy);
-      fx.flash(game.models[ev.target]);
-      floater(ev.x, 4.5 * (t.species.scale ?? 1), ev.z, `-${ev.damage}`, ev.heavy);
-      sfx.play(ev.heavy ? 'hitHeavy' : 'hit');
-      game.shake = ev.heavy ? 0.45 : 0.18;
-      updateHud();
+    switch (ev.type) {
+      case 'attack': sfx.play(ev.sfx, { volume: ev.who === 0 ? 1 : 0.8, rate: ev.step === 2 ? 0.85 : 1 }); break;
+      case 'dodge': sfx.play('dodge', { volume: 0.7 }); fx.dust(f.x, f.z, 5); break;
+      case 'grabStart': sfx.play('dodge', { volume: 0.5, rate: 0.7 }); break;
+      case 'grabWhiff': floater(f.x, H(ev.who) * 2.2, f.z, '抓空', 'info'); break;
+      case 'grab': sfx.play('hit', { rate: 0.7 }); floater(f.x, H(ev.who) * 2.4, f.z, w.fighters[ev.who].species.grab.name, 'info'); break;
+      case 'special':
+        sfx.play(ev.sfx === 'roar' ? 'roar' : 'charge', { volume: 1.2 });
+        floater(f.x, H(ev.who) * 2.6, f.z, ev.name, 'parry');
+        game.shake = 0.25;
+        break;
+      case 'roar': fx.roar(f.x, f.z); sfx.play('roar', { volume: 1.3, rate: 0.9 }); game.shake = 0.5; break;
+      case 'stun': { const t = w.fighters[ev.target]; floater(t.x, H(ev.target) * 2.4, t.z, '嚇呆了！', 'info'); break; }
+      case 'block': {
+        const t = w.fighters[ev.target];
+        fx.blockSpark(t.x, H(ev.target), t.z);
+        sfx.play('hit', { volume: 0.5, rate: 1.5 });
+        floater(t.x, H(ev.target) * 2.2, t.z, ev.damage > 0 ? `格擋 -${ev.damage}` : '格擋', 'info');
+        updateHud();
+        break;
+      }
+      case 'parry': {
+        fx.parry(f.x, f.z);
+        sfx.play('start', { volume: 1, rate: 1.4 });
+        floater(f.x, H(ev.who) * 2.6, f.z, '完美格擋！', 'parry');
+        game.shake = 0.2;
+        break;
+      }
+      case 'clash': fx.parry(ev.x, ev.z); sfx.play('hitHeavy', { rate: 1.3 }); break;
+      case 'hit': {
+        const t = w.fighters[ev.target];
+        if (ev.armor) {
+          fx.armorSpark(ev.x, H(ev.target), ev.z);
+          fx.flash(game.models[ev.target], 0.08);
+          floater(ev.x, H(ev.target) * 2.3, ev.z, `霸體 -${ev.damage}`, 'info');
+          sfx.play('hit', { volume: 0.6, rate: 0.7 });
+        } else {
+          fx.burst(ev.x, H(ev.target), ev.z, ev.heavy);
+          fx.flash(game.models[ev.target]);
+          floater(ev.x, H(ev.target) * 2.3, ev.z, `-${ev.damage}`, ev.heavy ? 'heavy' : '');
+          sfx.play(ev.heavy ? 'hitHeavy' : 'hit', { volume: 1.1 });
+          if (ev.heavy) sfx.play('hit', { volume: 0.6, rate: 0.6 }); // 疊一層低音，打擊更厚
+          game.shake = ev.heavy ? 0.45 : 0.12;
+          if (ev.knockdown) fx.dust(t.x, t.z, 10);
+        }
+        updateHud();
+        break;
+      }
+      case 'getup': fx.dust(f.x, f.z, 6); break;
+      case 'ko': sfx.play('ko'); fx.shockwave(f.x, f.z, 0xffd36b, 14); game.slowmo = 1.1; break;
     }
-    if (ev.type === 'ko') { sfx.play('ko'); fx.shockwave(f.x, f.z, 0xffd36b); }
   }
 }
 
@@ -266,8 +314,11 @@ function updateFoeArrow() {
 
 let last = performance.now();
 function frame(now) {
-  const dt = Math.min((now - last) / 1000, 0.1);
+  const realDt = Math.min((now - last) / 1000, 0.1);
   last = now;
+  // 擊倒慢動作：剩餘時間內遊戲時間變慢
+  const dt = game.slowmo > 0 ? realDt * 0.25 : realDt;
+  game.slowmo = Math.max(0, game.slowmo - realDt);
   game.t += dt;
   game.modeT += dt;
 
@@ -301,7 +352,7 @@ function frame(now) {
     while (game.acc >= DT && steps < 5) {
       const raw = input.read();
       const mv = rig.stickToWorld(raw.sx, raw.sy);
-      const pIn = game.mode === 'fight' ? { ...mv, light: raw.light, heavy: raw.heavy, dodge: raw.dodge, jump: raw.jump } : {};
+      const pIn = game.mode === 'fight' ? { ...mv, light: raw.light, heavy: raw.heavy, grab: raw.grab, special: raw.special, dodge: raw.dodge, guard: raw.guard } : {};
       const eIn = game.mode === 'fight' ? aiInput(game.ai, w, 1, DT) : {};
       step(w, [pIn, eIn], DT);
       handleEvents(w.events);
@@ -320,9 +371,10 @@ function frame(now) {
       animateFighter(game.models[i], f, game.t + i);
       game.halos[i].position.set(f.x, 0.06, f.z);
       game.halos[i].material.opacity = f.state === 'ko' ? 0 : 0.55 + Math.sin(game.t * 4) * 0.2;
+      game.halos[i].scale.setScalar(f.state === 'block' ? 1.15 : 1);
     });
-    rig.update(p, dt);
-    if (game.shake > 0) { rig.shake(game.shake); game.shake = Math.max(0, game.shake - dt * 1.6); }
+    rig.update(p, w.fighters[1], realDt);
+    if (game.shake > 0) { rig.shake(game.shake); game.shake = Math.max(0, game.shake - realDt * 1.8); }
     arena.update(game.t, rig.focus);
     updateCooldowns();
     updateFoeArrow();

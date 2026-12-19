@@ -3,9 +3,12 @@ import * as THREE from 'three';
 // 鏡頭：高角度、方向固定、跟著自己的恐龍（開發者選定）
 // - 鏡頭永遠在玩家「南方上空」，不會旋轉，所以搖桿往上永遠是同一個方向
 // - 平滑跟隨；對手跑出畫面時由 HUD 顯示箭頭（見 offscreenArrow）
-const HEIGHT = 24;
-const BACK = 18;
-const LOOK_AHEAD = 2.5; // 鏡頭看玩家前方一點，畫面上方留比較多空間
+// 第三版：拉近拉低，讓打鬥更有氣勢；對手靠近時鏡頭焦點往兩者中間偏，兩隻都在畫面裡
+const HEIGHT = 12.5;
+const BACK = 13;
+const LOOK_AHEAD = 1.2;
+const PAIR_RANGE = 16;  // 對手在這個距離內，焦點往中間偏
+const PAIR_BLEND = 0.4;
 
 export class CameraRig {
   constructor(camera) {
@@ -15,10 +18,13 @@ export class CameraRig {
     this.v = new THREE.Vector3();
   }
 
-  update(p, dt) {
+  update(p, foe, dt) {
     const lerp = this.ready ? 1 - Math.exp(-6 * dt) : 1;
-    this.focus.x += (p.x - this.focus.x) * lerp;
-    this.focus.z += (p.z - this.focus.z) * lerp;
+    const d = foe ? Math.hypot(foe.x - p.x, foe.z - p.z) : Infinity;
+    const b = d < PAIR_RANGE ? PAIR_BLEND * (1 - Math.max(0, d - 8) / (PAIR_RANGE - 8)) : 0;
+    const tx = p.x + (foe ? (foe.x - p.x) * b : 0), tz = p.z + (foe ? (foe.z - p.z) * b : 0);
+    this.focus.x += (tx - this.focus.x) * lerp;
+    this.focus.z += (tz - this.focus.z) * lerp;
     this.ready = true;
     const c = this.camera;
     c.position.set(this.focus.x, HEIGHT, this.focus.z + BACK);

@@ -91,9 +91,11 @@ export function buildTrex({ skin = 0x9c3b2b, belly = 0xd9a36a, stripe = 0x5e2318
   return root;
 }
 
-// 動畫介面（所有物種一致）：state = idle | walk | light | heavy | dodge | hit | ko
-// t = 經過秒數；k = 動作進度 0..1；speed = 走路速度比例
-export function animateTrex(trex, state, t, k = 0, speed = 1) {
+// 動畫介面（所有物種一致）
+// state = idle walk light heavy dodge block hit stun down getup grab grabWhiff throw grabbed special ko
+// t = 經過秒數；k = 動作進度 0..1；speed = 走路速度比例；ex.step = 連段第幾段
+// 各招的蓄力／出招比例要對上 species.js 的 windup / active
+export function animateTrex(trex, state, t, k = 0, speed = 1, ex = {}) {
   const P = trex.userData.parts;
   const by = trex.userData.baseY;
   const breathe = Math.sin(t * 2.2);
@@ -105,51 +107,132 @@ export function animateTrex(trex, state, t, k = 0, speed = 1) {
   P.hips.rotation.set(0, 0, 0);
   P.tail.forEach((s, i) => { s.rotation.y = Math.sin(t * 1.8 - i * 0.6) * (0.05 + i * 0.02); s.rotation.x = 0; s.rotation.z = i === 0 ? 0.12 : -0.03; });
   P.legs.forEach(({ thigh, shin }) => { thigh.rotation.z = 0.35; shin.rotation.z = -0.85; });
+  P.armR.rotation.z = -0.9; P.armL.rotation.z = -0.9;
+  const crouch = (a) => { P.hips.position.y -= a * 0.45; P.legs.forEach(({ thigh, shin }) => { thigh.rotation.z += a * 0.35; shin.rotation.z -= a * 0.5; }); };
+  const lunge = (a) => { P.torso.rotation.z -= a * 0.25; P.neck.rotation.z -= a * 0.45; P.hips.position.x += a * 0.25; };
 
-  if (state === 'walk') {
-    const f = 6 * Math.max(speed, 0.4);
-    P.legs.forEach(({ thigh, shin, side }) => {
-      const ph = t * f + (side > 0 ? Math.PI : 0);
-      thigh.rotation.z = 0.35 + Math.sin(ph) * 0.45;
-      shin.rotation.z = -0.85 + Math.max(0, -Math.cos(ph)) * -0.5;
-    });
-    P.hips.position.y = by - Math.abs(Math.sin(t * f)) * 0.08;
-    P.tail.forEach((s, i) => { s.rotation.y = Math.sin(t * f * 0.5 - i * 0.5) * (0.08 + i * 0.03); });
-  } else if (state === 'light') { // 咬擊：張嘴後仰 → 前撲咬合
-    const { wind, strike } = phases(k, 0.35, 0.6);
-    P.torso.rotation.z += wind * 0.15 - strike * 0.25;
-    P.neck.rotation.z += wind * 0.25 - strike * 0.45;
-    P.head.rotation.z += wind * 0.3 - strike * 0.1;
-    P.jaw.rotation.z = -wind * 0.85 - 0.05;
-    P.hips.position.x = strike * 0.2; // 實際位移由戰鬥邏輯的 lunge 負責
-  } else if (state === 'heavy') { // 甩尾：原地轉一圈用尾巴掃
-    const a = clamp01(k / 0.3), b = clamp01((k - 0.3) / 0.35);
-    const ease = 1 - (1 - b) ** 3;
-    P.hips.rotation.y = k < 0.3 ? -0.4 * a : -0.4 + (Math.PI * 2 + 0.4) * ease;
-    const sweep = Math.sin(Math.PI * b);
-    P.tail.forEach((s, i) => { s.rotation.y = -sweep * 0.12 * (i + 1) + a * (1 - b) * 0.1; });
-    P.jaw.rotation.z = -0.3 * sweep - 0.05;
-  } else if (state === 'dodge') { // 側跳：壓低身體
-    const s = Math.sin(Math.PI * k);
-    P.hips.position.y = by - s * 0.5;
-    P.hips.rotation.x = s * 0.25;
-    P.legs.forEach(({ thigh, shin }) => { thigh.rotation.z = 0.35 + s * 0.4; shin.rotation.z = -0.85 - s * 0.6; });
-  } else if (state === 'jump') { // 跳躍：收腿、尾巴上揚（高度由戰鬥邏輯的 y 控制）
-    const s = Math.sin(Math.PI * k);
-    P.legs.forEach(({ thigh, shin }) => { thigh.rotation.z = 0.35 + s * 0.7; shin.rotation.z = -0.85 - s * 0.9; });
-    P.tail.forEach((seg, i) => { seg.rotation.z = (i === 0 ? 0.12 : -0.03) + s * 0.08; });
-    P.torso.rotation.z += -s * 0.1;
-    P.jaw.rotation.z = -0.25 * s;
-  } else if (state === 'hit') { // 被打：後仰
-    const s = Math.sin(Math.PI * k);
-    P.torso.rotation.z += s * 0.25;
-    P.neck.rotation.z += s * 0.3;
-    P.jaw.rotation.z = -s * 0.5;
-    P.hips.position.x = -s * 0.3;
-  } else if (state === 'ko') { // 倒地
-    const s = Math.min(k, 1);
-    P.hips.rotation.x = s * 1.45;
-    P.hips.position.y = by - s * (by - 0.75);
-    P.jaw.rotation.z = -0.4 * s;
+  switch (state) {
+    case 'walk': {
+      const f = 6 * Math.max(speed, 0.4);
+      P.legs.forEach(({ thigh, shin, side }) => {
+        const ph = t * f + (side > 0 ? Math.PI : 0);
+        thigh.rotation.z = 0.35 + Math.sin(ph) * 0.45;
+        shin.rotation.z = -0.85 + Math.max(0, -Math.cos(ph)) * -0.5;
+      });
+      P.hips.position.y = by - Math.abs(Math.sin(t * f)) * 0.08;
+      P.tail.forEach((s, i) => { s.rotation.y = Math.sin(t * f * 0.5 - i * 0.5) * (0.08 + i * 0.03); });
+      break;
+    }
+    case 'light': { // 連段：左咬、右咬、撕咬（大動作）
+      const step = ex.step ?? 0;
+      const big = step === 2;
+      const { wind, strike } = big ? phases(k, 0.33, 0.5) : phases(k, 0.32, 0.52);
+      const side = step === 0 ? -1 : step === 1 ? 1 : 0;
+      P.torso.rotation.z += wind * 0.15 * (big ? 1.6 : 1);
+      P.neck.rotation.z += wind * 0.25 * (big ? 1.5 : 1);
+      P.head.rotation.z += wind * 0.3;
+      P.neck.rotation.y = side * (wind * 0.35 - strike * 0.5);
+      P.jaw.rotation.z = -wind * (big ? 1.0 : 0.8) - 0.05;
+      lunge(strike * (big ? 1.4 : 1));
+      if (big) crouch(wind * 0.6);
+      break;
+    }
+    case 'heavy': { // 甩尾：原地轉一圈用尾巴掃
+      const a = clamp01(k / 0.36), b = clamp01((k - 0.36) / 0.28);
+      const ease = 1 - (1 - b) ** 3;
+      P.hips.rotation.y = k < 0.36 ? -0.5 * a : -0.5 + (Math.PI * 2 + 0.5) * ease;
+      const sweep = Math.sin(Math.PI * b);
+      P.tail.forEach((s, i) => { s.rotation.y = -sweep * 0.12 * (i + 1) + a * (1 - b) * 0.12; });
+      P.jaw.rotation.z = -0.3 * sweep - 0.05;
+      crouch(a * (1 - b) * 0.5);
+      break;
+    }
+    case 'block': { // 防禦：壓低、縮頭、尾巴撐地
+      const a = Math.min(1, k * 1.5);
+      crouch(a * 0.7);
+      P.neck.rotation.z += a * 0.35;
+      P.head.rotation.z += a * 0.2;
+      P.torso.rotation.z += a * 0.12;
+      P.tail.forEach((s) => { s.rotation.z -= a * 0.06; });
+      break;
+    }
+    case 'dodge': {
+      const s = Math.sin(Math.PI * k);
+      crouch(s);
+      P.hips.rotation.x = s * 0.25;
+      break;
+    }
+    case 'hit': { // 被打：猛然後仰，尾巴甩起
+      const s = Math.sin(Math.PI * Math.min(1, k * 1.3));
+      P.torso.rotation.z += s * 0.3;
+      P.neck.rotation.z += s * 0.4;
+      P.head.rotation.z += s * 0.2;
+      P.jaw.rotation.z = -s * 0.6;
+      P.hips.position.x = -s * 0.35;
+      P.tail.forEach((seg) => { seg.rotation.z += s * 0.05; });
+      break;
+    }
+    case 'stun': { // 被嚇住：頭暈晃動、腿軟
+      const w = Math.sin(t * 9);
+      crouch(0.4);
+      P.neck.rotation.y = w * 0.35;
+      P.head.rotation.x = w * 0.25;
+      P.jaw.rotation.z = -0.35;
+      P.hips.rotation.x = w * 0.06;
+      break;
+    }
+    case 'down': case 'ko': { // 倒地：側躺
+      const s = state === 'ko' ? Math.min(k, 1) : Math.min(1, k * 4);
+      P.hips.rotation.x = s * 1.45;
+      P.hips.position.y = by - s * (by - 0.85);
+      P.jaw.rotation.z = -0.4 * s;
+      P.legs.forEach(({ thigh, shin }, i) => { thigh.rotation.z = 0.35 + s * (0.4 + i * 0.3); shin.rotation.z = -0.85 - s * 0.3; });
+      break;
+    }
+    case 'getup': { // 起身：從側躺撐起來
+      const s = 1 - k;
+      P.hips.rotation.x = s * 1.45;
+      P.hips.position.y = by - s * (by - 0.85);
+      crouch((1 - Math.abs(k - 0.5) * 2) * 0.5);
+      break;
+    }
+    case 'grab': { // 張大嘴撲咬
+      P.jaw.rotation.z = -1.0 * k;
+      lunge(k * 0.8);
+      break;
+    }
+    case 'grabWhiff': { // 咬空：踉蹌
+      const s = 1 - k;
+      P.jaw.rotation.z = -0.1;
+      lunge(s * 0.9);
+      P.neck.rotation.y = Math.sin(k * 10) * 0.15 * s;
+      break;
+    }
+    case 'throw': { // 叼住甩頭，最後甩出去
+      P.jaw.rotation.z = -0.2;
+      lunge(0.4);
+      P.neck.rotation.y = Math.sin(k * Math.PI * 3) * 0.6 * (1 - k * 0.3);
+      P.torso.rotation.y = Math.sin(k * Math.PI * 3) * 0.2;
+      break;
+    }
+    case 'grabbed': { // 被叼起來掙扎
+      P.hips.rotation.x = 0.4 + Math.sin(t * 14) * 0.15;
+      P.legs.forEach(({ thigh }, i) => { thigh.rotation.z = 0.35 + Math.sin(t * 16 + i * 2) * 0.6; });
+      P.jaw.rotation.z = -0.5;
+      break;
+    }
+    case 'special': { // 暴君咆哮：仰頭大吼 → 撲咬
+      const roar = clamp01(k / 0.22), hold = clamp01((k - 0.22) / 0.35), bite = clamp01((k - 0.58) / 0.17);
+      const up = roar * (1 - bite);
+      P.neck.rotation.z += up * 0.6;
+      P.head.rotation.z += up * 0.5;
+      P.torso.rotation.z += up * 0.2;
+      P.jaw.rotation.z = -(up * 1.15) - bite * (1 - bite) * 3;
+      P.neck.rotation.y = hold > 0 && bite === 0 ? Math.sin(t * 40) * 0.05 : 0; // 吼的時候頭在震
+      P.armR.rotation.z = P.armL.rotation.z = -0.9 - up * 0.6;
+      crouch(roar * (1 - hold) * 0.4);
+      lunge(Math.sin(Math.PI * bite) * 1.5);
+      break;
+    }
   }
 }
