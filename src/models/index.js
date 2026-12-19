@@ -16,7 +16,7 @@ export function createModel(species, colors = species.colors) {
   inner.scale.setScalar(species.scale ?? 1); // 真實體型比例
   const obj = new THREE_Group();
   obj.add(inner);
-  obj.userData.animate = (state, t, k, speed) => def.animate(inner, state, t, k, speed);
+  obj.userData.animate = (state, t, k, speed, ex) => def.animate(inner, state, t, k, speed, ex);
   obj.userData.materials = [];
   obj.traverse((o) => {
     if (o.isMesh) o.castShadow = true;

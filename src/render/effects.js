@@ -10,7 +10,9 @@ export class Effects {
     this.dustGeo = new THREE.IcosahedronGeometry(0.35, 0);
     this.sparkMats = [0xffffff, 0xffd36b, 0xff3d6e].map((c) => new THREE.MeshBasicMaterial({ color: c, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
     this.dustMat = new THREE.MeshBasicMaterial({ color: 0x8a7f74, transparent: true, opacity: 0.6, depthWrite: false });
-    for (const m of [...this.sparkMats, this.dustMat]) m.userData.outlineParameters = { visible: false };
+    this.blockMats = [0xbfe6ff, 0xffffff].map((c) => new THREE.MeshBasicMaterial({ color: c, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+    this.armorMats = [0xff8a3d, 0xffd36b].map((c) => new THREE.MeshBasicMaterial({ color: c, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+    for (const m of [...this.sparkMats, this.dustMat, ...this.blockMats, ...this.armorMats]) m.userData.outlineParameters = { visible: false };
   }
 
   spawn(mesh, v, life, extra = {}) {
@@ -19,24 +21,29 @@ export class Effects {
     this.items.push(mesh);
   }
 
-  burst(x, y, z, heavy) {
-    const n = heavy ? 26 : 14, power = heavy ? 11 : 7;
+  burst(x, y, z, heavy, mats = this.sparkMats, scale = 1) {
+    const n = Math.round((heavy ? 26 : 14) * scale), power = (heavy ? 11 : 7) * Math.sqrt(scale);
     for (let i = 0; i < n; i++) {
       const a = Math.random() * Math.PI * 2;
-      const m = new THREE.Mesh(this.sparkGeo, this.sparkMats[i % 3]);
+      const m = new THREE.Mesh(this.sparkGeo, mats[i % mats.length]);
       m.position.set(x, y, z);
       this.spawn(m, new THREE.Vector3(Math.cos(a) * power * Math.random(), (0.3 + Math.random()) * power * 0.8, Math.sin(a) * power * Math.random()), 0.45 + Math.random() * 0.3, { gravity: 20, spin: 10 });
     }
     if (heavy) this.shockwave(x, z, 0xff3d6e);
   }
 
-  shockwave(x, z, color = 0xffd36b) {
+  blockSpark(x, y, z) { this.burst(x, y, z, false, this.blockMats, 0.8); this.shockwave(x, z, 0x9fd8ff, 4); }
+  armorSpark(x, y, z) { this.burst(x, y, z, false, this.armorMats, 0.6); }
+  parry(x, z) { this.shockwave(x, z, 0xffd36b, 14); this.shockwave(x, z, 0xffffff, 8); this.burst(x, 2.2, z, true, this.blockMats, 1.2); }
+  roar(x, z) { for (let i = 0; i < 3; i++) setTimeout(() => this.shockwave(x, z, 0xff3d6e, 16), i * 120); }
+
+  shockwave(x, z, color = 0xffd36b, grow = 9) {
     const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false });
     mat.userData.outlineParameters = { visible: false };
     const ring = new THREE.Mesh(new THREE.RingGeometry(0.8, 1.2, 40), mat);
     ring.rotation.x = -Math.PI / 2;
     ring.position.set(x, 0.1, z);
-    this.spawn(ring, new THREE.Vector3(), 0.4, { grow: 9, fade: true, ownGeo: true });
+    this.spawn(ring, new THREE.Vector3(), 0.4, { grow, fade: true, ownGeo: true });
   }
 
   dust(x, z, n = 8) {
