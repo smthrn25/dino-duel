@@ -9,7 +9,11 @@ export function buildCreature(colors = {}, genome = { traits: {} }) {
   const lv = (id) => T[id] || 0;
   const sz = (id) => 1 + LEVEL.scalePerLevel * (lv(id) - 1); // 部位放大倍率
   const M = materials({ skin: colors.skin ?? 0x2f8f83, belly: colors.belly ?? 0xd6e3b0, stripe: colors.stripe ?? 0x1d4f48,
-    accent: colors.accent ?? 0xffd36b, horn: 0xefe3c4, plate: colors.stripe ?? 0x1d4f48 });
+    accent: colors.accent ?? 0xffd36b, horn: 0xefe3c4, plate: colors.stripe ?? 0x1d4f48,
+    fur: 0x7a4e2e, mane: 0x6d6f78, shell: 0x9c8a62, scale: 0x3f5a2e, quill: 0xf0eadc, quillDark: 0x2a2018, spot: 0x2a1d12 });
+  const A = genome.animals || {}; // 這局打獸群拿到的動物小特徵 { 動物 id: 等級 }
+  const al = (id) => A[id] || 0;
+  const asz = (id) => 0.8 + 0.2 * al(id); // 動物部位：Lv1 0.8 → Lv3 1.2
   const root = new THREE.Group();
   const parts = {};
 
@@ -113,6 +117,55 @@ export function buildCreature(colors = {}, genome = { traits: {} }) {
   }
   if (lv('swift')) { // 迅捷：身上的速度條紋
     for (let i = 0; i < 3; i++) for (const sd of [-1, 1]) chest.add(mesh(new THREE.BoxGeometry(0.5, 0.05, 0.02), M.accent, 0.3 + i * 0.12, 0.25 - i * 0.12, sd * 0.51).rotateZ(-0.3));
+  }
+
+  // ---- 動物小特徵（只限這局）----
+  if (al('mammoth')) { // 長毛：身體兩側垂下長毛
+    const k = asz('mammoth');
+    for (let i = 0; i < 5; i++) for (const sd of [-1, 1]) {
+      const host = i < 2 ? hips : chest, x = i < 2 ? -0.4 + i * 0.45 : 0.1 + (i - 2) * 0.4;
+      host.add(mesh(new THREE.BoxGeometry(0.34, 0.55 * k, 0.1), M.fur, x, -0.25, sd * 0.5));
+    }
+    for (let i = 0; i < 3; i++) chest.add(mesh(new THREE.BoxGeometry(0.3, 0.2 * k, 0.8), M.fur, 0.2 + i * 0.35, 0.5, 0));
+  }
+  if (al('smilodon')) { // 劍齒：上顎兩根長劍齒
+    const k = asz('smilodon');
+    for (const sd of [-1, 1]) skull.add(mesh(new THREE.ConeGeometry(0.06 * k, 0.55 * k, 4), M.tooth, 0.62, -0.32 * k, sd * 0.2).rotateX(Math.PI));
+  }
+  if (al('direwolf')) { // 狼鬃：脖子一圈灰色鬃毛
+    const k = asz('direwolf');
+    for (let i = 0; i < 9; i++) {
+      const a = -Math.PI * 0.55 + (i / 8) * Math.PI * 1.1;
+      chest.add(mesh(new THREE.ConeGeometry(0.11 * k, 0.45 * k, 4), M.mane, 1.15, 0.15 + Math.cos(a) * 0.42, Math.sin(a) * 0.45).rotateX(-a).rotateZ(0.6));
+    }
+  }
+  if (al('glyptodon')) { // 背殼：屁股上一片圓殼
+    const k = asz('glyptodon');
+    const dome = new THREE.SphereGeometry(0.75 * k, 8, 4, 0, Math.PI * 2, 0, Math.PI / 2);
+    dome.scale(1.25, 0.7, 0.95);
+    hips.add(mesh(dome, M.shell, -0.05, 0.3, 0));
+    for (let i = 0; i < 6; i++) { const a = (i / 6) * Math.PI * 2; hips.add(mesh(new THREE.BoxGeometry(0.16, 0.12, 0.16), M.plate, -0.05 + Math.cos(a) * 0.45 * k, 0.3 + 0.42 * k, Math.sin(a) * 0.35 * k)); }
+  }
+  if (al('crocodile')) { // 鱗甲：背上兩排鱗片
+    const k = asz('crocodile');
+    for (let i = 0; i < 6; i++) for (const sd of [-1, 1]) {
+      const host = i < 3 ? hips : chest, x = i < 3 ? -0.5 + i * 0.35 : 0.1 + (i - 3) * 0.35;
+      host.add(mesh(new THREE.BoxGeometry(0.2 * k, 0.12 * k, 0.16 * k), M.scale, x, 0.5, sd * 0.2));
+    }
+  }
+  if (al('porcupine')) { // 棘刺：背上往後倒的長刺
+    const k = asz('porcupine');
+    for (let i = 0; i < 10; i++) {
+      const host = i < 5 ? hips : chest, x = i < 5 ? -0.5 + i * 0.2 : 0.05 + (i - 5) * 0.2;
+      host.add(mesh(new THREE.ConeGeometry(0.035, 0.6 * k, 3), i % 2 ? M.quill : M.quillDark, x, 0.65, ((i % 3) - 1) * 0.22).rotateZ(1.0));
+    }
+  }
+  if (al('cheetah')) { // 斑點：身上一堆深色斑點
+    const n = 3 + al('cheetah') * 2;
+    for (let i = 0; i < n; i++) for (const sd of [-1, 1]) {
+      const host = i % 2 ? hips : chest;
+      host.add(mesh(new THREE.BoxGeometry(0.12, 0.12, 0.02), M.spot, -0.3 + (i * 0.37) % 1.0, 0.2 - (i % 3) * 0.15, sd * (host === hips ? 0.49 : 0.44)));
+    }
   }
 
   // 尾巴（粗尾：更粗更長，尾端有骨刺）
