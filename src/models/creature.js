@@ -125,14 +125,39 @@ export function buildCreature(colors = {}, genome = { traits: {} }) {
 
   // ---- 動物小特徵（只限這局）：放大、跟綠色身體對比強、從上往下看得到 ----
   const halves = [[hips, 0], [chest, 0.6]]; // 兩段身體的中心 x
-  if (al('mammoth')) { // 長毛：背上一大片橘棕長毛＋兩側垂毛＋頭頂毛
+  if (al('mammoth')) { // 長毛：一撮一撮往後倒的毛簇蓋滿背，兩側和肚子垂下長短不一的毛束
     const k = asz('mammoth');
+    const rnd = (n) => { const x = Math.sin(n * 12.9898) * 43758.5453; return x - Math.floor(x); }; // 固定亂數：每次長得一樣
+    let n = 0;
+    const lock = (top, bottom, len) => new THREE.CylinderGeometry(top * k, bottom * k, len, 5); // 一撮毛：上寬下窄、鈍頭（不像刺）
     for (const [host, cx] of halves) {
-      host.add(mesh(new THREE.BoxGeometry(1.25, 0.3 * k, 1.2 * k), M.fur, cx, 0.55, 0));
-      for (let i = 0; i < 3; i++) host.add(mesh(new THREE.BoxGeometry(0.3, 0.2 * k, 1.25 * k), M.furDark, cx - 0.4 + i * 0.4, 0.72 + 0.05 * k, 0));
-      for (let i = 0; i < 3; i++) for (const sd of [-1, 1]) host.add(mesh(new THREE.BoxGeometry(0.36, 0.7 * k, 0.12), i % 2 ? M.furDark : M.fur, cx - 0.4 + i * 0.4, -0.15, sd * 0.58 * k));
+      host.add(mesh(new THREE.BoxGeometry(1.32, 0.62, 1.16), M.fur, cx, 0.2, 0)); // 底層毛皮蓋住上半身
+      for (let ix = 0; ix < 5; ix++) for (let iz = 0; iz < 4; iz++) { // 背毛：往後、往外倒
+        const r = rnd(++n), z = -0.42 + iz * 0.28;
+        const tuft = mesh(lock(0.05, 0.17, (0.5 + r * 0.3) * k), (ix + iz) % 3 ? M.fur : M.furDark,
+          cx - 0.6 + ix * 0.3 + r * 0.08, 0.5 + 0.06 * k, z);
+        tuft.rotation.set(-z * 1.4, r * 0.8, 1.25 + r * 0.25);
+        host.add(tuft);
+      }
+      for (let i = 0; i < 6; i++) for (const sd of [-1, 1]) { // 兩側垂毛
+        const r = rnd(++n), len = (0.55 + r * 0.45) * k;
+        const strand = mesh(lock(0.15, 0.05, len), i % 2 ? M.furDark : M.fur,
+          cx - 0.6 + i * 0.24, 0.05 - len / 2, sd * (0.55 + 0.04 * k));
+        strand.rotation.set(sd * (0.12 + r * 0.15), 0, (r - 0.5) * 0.4);
+        host.add(strand);
+      }
+      for (let i = 0; i < 4; i++) { // 肚子下的毛
+        const r = rnd(++n), len = (0.35 + r * 0.3) * k;
+        const strand = mesh(lock(0.16, 0.06, len), M.furDark, cx - 0.45 + i * 0.3, -0.4 - len / 2, (r - 0.5) * 0.5);
+        host.add(strand);
+      }
     }
-    skull.add(mesh(new THREE.BoxGeometry(0.5, 0.25 * k, 0.6), M.fur, 0.3, 0.42, 0));
+    for (let i = 0; i < 5; i++) { // 頭頂一撮亂毛
+      const r = rnd(++n);
+      const tuft = mesh(lock(0.04, 0.12, (0.35 + r * 0.2) * k), M.fur, 0.2 + (i % 3) * 0.12, 0.42, (i - 2) * 0.12);
+      tuft.rotation.set((i - 2) * -0.35, 0, 0.9 + r * 0.4);
+      skull.add(tuft);
+    }
   }
   if (al('smilodon')) { // 劍齒：兩根超長白劍齒往前下方伸出嘴外
     const k = asz('smilodon');
