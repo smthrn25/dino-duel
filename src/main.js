@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { OutlineEffect } from 'three/addons/effects/OutlineEffect.js';
 import './style.css';
 import { SPECIES } from './data/species.js';
-import { TRAITS, FUSIONS } from './data/traits.js';
+import { TRAITS, FUSIONS, SLOTS, SLOT_NAMES, SOURCE_NAMES } from './data/traits.js';
 import { MAP, BOSSES, ENEMIES, ANIMALS, HERDS } from './data/survivor.js';
 import { createRun, stepRun, chooseCard, claimBossTrait } from './game/survivor.js';
 import { newGenome, addTrait, recordRun, creatureSpecies, hybridColors, serialize, deserialize } from './game/evolution.js';
@@ -24,7 +24,6 @@ const $ = (s) => document.querySelector(s);
 const DT = 1 / 60;
 const CLOSEUP_TIME = 1.3; // 拿到動物小特徵時鏡頭特寫幾秒
 const SAVE_KEY = 'dino-duel-evolution';
-const PART_LABEL = { jaw: '部位：嘴', tail: '部位：尾巴', throat: '部位：喉嚨', legs: '部位：後腿', horns: '部位：頭角', frill: '部位：頸盾', hide: '部位：皮膚', hump: '部位：肩背' };
 
 // ---- three.js 基本設定 ----
 const canvas = $('#view');
@@ -170,9 +169,13 @@ function enterHub() {
   game.showcase = [m];
   $('#hub-stage').innerHTML = ['cell', 'aqua', 'land'].map((st, i) => `<span class="${st === stageOf() ? 'now' : ['cell', 'aqua', 'land'].indexOf(stageOf()) > i ? 'done' : ''}">${STAGE_NAMES[st]}</span>`).join('<i>→</i>');
   if (stageOf() !== 'land') { stageHub(g); show('screen-hub'); return; }
-  const chips = g.order.map((id) => `<span class="chip">${TRAITS[id].name}<i>Lv${g.traits[id]}</i></span>`).join('') || '<span class="chip">還沒有特徵</span>';
-  const effects = g.order.map((id) => `<div class="moveline"><b>${TRAITS[id].name}</b>${TRAITS[id].desc}</div>`).join('') || '<div class="moveline">只會基本撕咬。打倒大王就能吸收牠的特徵！</div>';
-  $('#hub-me').innerHTML = `<div class="tagline">你的生物・永久特徵</div><div class="chips">${chips}</div>${effects}`;
+  // 7 格部位：每格是哪種恐龍的部位
+  const slotRows = SLOTS.map((sl) => {
+    const id = Object.keys(g.traits).find((t) => TRAITS[t].slot === sl);
+    return id ? `<div class="moveline slotrow"><b>${SLOT_NAMES[sl]}</b><span class="src">${SOURCE_NAMES[TRAITS[id].source]}</span>${TRAITS[id].name} Lv${g.traits[id]}：${TRAITS[id].desc}</div>`
+      : `<div class="moveline slotrow empty"><b>${SLOT_NAMES[sl]}</b>（原始）</div>`;
+  }).join('');
+  $('#hub-me').innerHTML = `<div class="tagline">你的生物・7 格部位（打倒大王換部位）</div>${slotRows}`;
   $('#hub-rec').innerHTML = `<div class="tagline">紀錄</div>
     <div class="moveline"><b>最佳存活</b>${fmtTime(g.bestTime || 0)}</div>
     <div class="moveline"><b>最多擊殺</b>${g.bestKills || 0}</div>
@@ -448,6 +451,8 @@ function handleEvents(events) {
         else if (ev.weapon === 'meteorClub') { fx.shockwave(ev.x, ev.z, 0xff8a3d, ev.area - 1); fx.shockwave(ev.x, ev.z, 0xffd36b, ev.area * 0.6); fx.dust(ev.x, ev.z, 12); play('hitHeavy', { volume: 1 }); setAnim('heavy', 0.7, 'swing'); game.shake = Math.max(game.shake, 0.4); }
         else if (ev.weapon === 'tailClub') { fx.shockwave(ev.x, ev.z, 0xff8a3d, ev.area); fx.dust(ev.x, ev.z, 8); play('hitHeavy', { volume: 0.8, rate: 0.9 }); setAnim('heavy', 0.6, 'swing'); game.shake = Math.max(game.shake, 0.2); }
         else if (ev.weapon === 'spikes') play('dodge', { volume: 0.35, rate: 1.4 }, 0.15);
+        else if (ev.weapon === 'stomp') { fx.shockwave(ev.x, ev.z, 0xd8b070, ev.area - 0.5); fx.dust(ev.x, ev.z, 5); play('step', { volume: 0.7, rate: 0.8 }, 0.1); game.shake = Math.max(game.shake, 0.08); }
+        else if (ev.weapon === 'rake') { fx.burst(ev.x, 0.8, ev.z, false, undefined, 0.45); play('swing', { volume: 0.4, rate: 1.5 }, 0.08); }
         else { fx.dust(ev.x, ev.z, 6); play('charge', { volume: 0.8 }); setAnim('heavy', 0.45, 'charge'); }
         break;
       case 'levelup': fx.pillar(game.run.player.x, game.run.player.z); play('start', { volume: 0.7, rate: 1.2 }); break;
@@ -540,11 +545,12 @@ function openCards() {
     }
   } else {
     $('#cards-kicker').textContent = 'BOSS DOWN';
-    $('#cards-title').textContent = `打倒了${pz.name}！永久吸收一個特徵`;
-    $('#cards-hint').textContent = '吸收後會長出新部位，下次出發也會保留';
+    $('#cards-title').textContent = `打倒了${pz.name}！永久吸收一個部位`;
+    $('#cards-hint').textContent = '每一格只能放一種恐龍的部位；吸收後永久保留';
     for (const o of pz.options) {
-      const badge = o.level ? `<span class="badge up">升級 Lv${o.level}→${o.level + 1}</span>` : '<span class="badge">新特徵</span>';
-      addCard(list, `${badge}<div class="n">${o.name}</div><div class="p">${PART_LABEL[o.part] ?? ''}</div><div class="d">${o.desc}</div>`, () => {
+      const badge = o.level ? `<span class="badge up">升級 Lv${o.level}→${o.level + 1}</span>` : o.replaces ? '<span class="badge temp">替換</span>' : '<span class="badge">新部位</span>';
+      const swap = o.replaces ? `<div class="swap">會換掉：${TRAITS[o.replaces].name}（${SOURCE_NAMES[TRAITS[o.replaces].source]}）</div>` : '';
+      addCard(list, `${badge}<div class="n">${o.name}</div><div class="p">${SLOT_NAMES[o.slot]}｜${SOURCE_NAMES[o.source]}</div><div class="d">${o.desc}</div>${swap}`, () => {
         claimBossTrait(game.run, o.id);
         game.genome = addTrait(game.genome, o.id);
         saveGenome();

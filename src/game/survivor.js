@@ -1,7 +1,7 @@
 // 割草進化模式的純邏輯（不碰畫面）。畫面層每幀呼叫 stepRun，只讀 run 的資料來畫
 // 一局：自動攻擊清小怪 → 撿基因升級（只限這局）→ 每隔一段時間出大王 → 打贏從大王特徵選 1 個「永久吸收」→ 死了結算
 import { MAP, PLAYER, WEAPONS, FUSION_WEAPONS, PASSIVES, WEAPON_LEVEL, ENEMIES, WAVES, BOSSES, STAT_CARDS, ANIMALS, HERDS } from '../data/survivor.js';
-import { TRAITS, FUSIONS, SPECIES_TRAITS, HYBRID_NAMES } from '../data/traits.js';
+import { TRAITS, FUSIONS, SPECIES_TRAITS, HYBRID_NAMES, BOSS_CHOICES, SLOTS } from '../data/traits.js';
 import { createRng } from './rng.js';
 import { LAND_BONUS } from '../data/stages.js';
 import { SPECIES } from '../data/species.js';
@@ -56,7 +56,7 @@ export function hasTrait(run, t) {
 export function refreshFusions(run, announce = true) {
   run.suppressed = new Set();
   for (const [id, f] of Object.entries(FUSIONS)) {
-    if (!f.needs.every((t) => hasTrait(run, t))) continue;
+    if (!f.needs.every((t) => hasTrait(run, t))) { delete run.fusions[id]; continue; } // 部位被換掉 → 組合消失
     const def = FUSION_WEAPONS[id];
     const lvl = Math.max(1, ...def.replaces.map((w) => run.weapons[w]?.lvl || 0));
     if (!run.fusions[id]) {
@@ -195,6 +195,7 @@ function updateWeapons(run, dt) {
   run.summon = null;
   for (const [id, w] of activeWeapons(run)) {
     const s = weaponStats(id, w.lvl);
+    if (w.temp) s.dmg *= PLAYER.tempWeaponMult; // 這局限定的弱化版
     if (s.kind === 'summon') { run.summon = { ...s, lvl: w.lvl, id }; continue; } // 小弟另外處理
     if (s.kind === 'aura') run.aura = { area: s.area, id };
     w.cd -= dt;
@@ -217,13 +218,13 @@ function updateWeapons(run, dt) {
           const d = Math.sqrt(dist2(p, e)) - e.radius;
           if (d > s.range) continue;
           const a = Math.atan2(e.z - p.z, e.x - p.x) - p.facing;
-          if (Math.abs(Math.atan2(Math.sin(a), Math.cos(a))) <= half || d < 0.5) damage(run, e, s.dmg, { kb: 4, stun: s.stun || 0 });
+          if (Math.abs(Math.atan2(Math.sin(a), Math.cos(a))) <= half || d < 0.5) damage(run, e, s.dmg, { kb: s.knockback || 4, stun: s.stun || 0 });
         }
         run.events.push({ type: 'fire', weapon: id, x: p.x, z: p.z, dir: p.facing, range: s.range, arc: s.arc });
         fired = true;
       }
     } else if (s.kind === 'ring') {
-      if (nearestTarget(run, s.area)) {
+      if ((!s.whenMoving || p.moving) && nearestTarget(run, s.area)) { // 柱腳：走路時才踩
         for (const e of allTargets(run)) {
           if (Math.sqrt(dist2(p, e)) - e.radius <= s.area) damage(run, e, s.dmg, { kb: s.knockback || 0, stun: s.stun || 0, from: p });
         }
@@ -242,6 +243,10 @@ function updateWeapons(run, dt) {
         run.events.push({ type: 'fire', weapon: id, x: t.x, z: t.z, area: s.area });
         fired = true;
       }
+    } else if (s.kind === 'multi') { // 羽爪：同時抓最近的幾隻
+      const list = allTargets(run).map((e) => [Math.sqrt(dist2(p, e)) - e.radius, e]).filter(([d]) => d <= s.range).sort((a, b) => a[0] - b[0]).slice(0, s.count);
+      for (const [, e] of list) { damage(run, e, s.dmg, { kb: 2, from: p }); run.events.push({ type: 'fire', weapon: id, x: e.x, z: e.z, fromX: p.x, fromZ: p.z }); }
+      fired = list.length > 0;
     } else if (s.kind === 'nova') { // 尖刺：向四周射出
       if (nearestTarget(run, s.speed * s.life + 2)) { spikeNova(run, s); fired = true; }
     } else if (s.kind === 'aura') { // 旋風：範圍內持續傷害
@@ -359,7 +364,7 @@ function updateDash(run, dt) {
     if (d.hit.has(e.id)) continue;
     if (Math.sqrt(dist2(p, e)) <= d.width + e.radius) {
       d.hit.add(e.id);
-      damage(run, e, d.dmg, { kb: 6, from: p });
+      damage(run, e, d.dmg, { kb: 6, from: p, stun: d.stats.stun || 0 });
     }
   }
   if (d.t >= d.time) {
@@ -577,9 +582,14 @@ export function bossFor(run, index) {
     return { species: id, name: { triceratops: '三角龍', trex: '暴龍', ankylosaurus: '甲龍', velociraptor: '迅猛龍' }[id], traitIds: [...SPECIES_TRAITS[id]], traits: null };
   }
   const all = Object.keys(TRAITS);
-  const n = Math.min(all.length, 3 + Math.floor((index - 2) / 2));
-  const pool = [...all], traits = {}, order = [];
-  for (let i = 0; i < n; i++) { const t = pool.splice(Math.floor(rng() * pool.length), 1)[0]; traits[t] = 1 + Math.floor(rng() * (1 + index / 3)); order.push(t); }
+  const n = Math.min(SLOTS.length, 3 + Math.floor((index - 2) / 2));
+  let pool = [...all];
+  const traits = {}, order = [];
+  for (let i = 0; i < n && pool.length; i++) { // 混種：每格一個部位
+    const t = pool.splice(Math.floor(rng() * pool.length), 1)[0];
+    traits[t] = 1 + Math.floor(rng() * (1 + index / 3)); order.push(t);
+    pool = pool.filter((x) => TRAITS[x].slot !== TRAITS[t].slot);
+  }
   const P = HYBRID_NAMES;
   const name = P.prefix[Math.floor(rng() * P.prefix.length)] + P.suffix[Math.floor(rng() * P.suffix.length)];
   return { species: 'creature', name, traitIds: order, traits, hue: rng() };
@@ -703,13 +713,25 @@ function bossDefeated(run, b) {
   run.boss = null;
   run.events.push({ type: 'bossDown', x: b.x, z: b.z, name: b.name });
   for (let i = 0; i < 12; i++) run.gems.push({ x: b.x + (run.rng() - 0.5) * 4, z: b.z + (run.rng() - 0.5) * 4, xp: 4, pull: false });
-  run.paused = { type: 'boss', name: b.name, options: b.info.traitIds.map((id) => ({ id, ...TRAITS[id], level: run.traits[id] || 0 })) };
+  const pool = [...b.info.traitIds], picks = [];
+  while (picks.length < BOSS_CHOICES && pool.length) picks.push(pool.splice(Math.floor(run.rng() * pool.length), 1)[0]);
+  run.paused = { type: 'boss', name: b.name, options: picks.map((id) => ({ id, ...TRAITS[id], level: run.traits[id] || 0, replaces: slotTrait(run, TRAITS[id].slot, id) })) };
+}
+
+// 這一格目前放的是哪個部位（不算 except 自己）
+export function slotTrait(run, slot, except) {
+  return Object.keys(run.traits).find((t) => t !== except && run.traits[t] > 0 && TRAITS[t]?.slot === slot) || null;
 }
 
 // 打贏大王後選的特徵：這局立刻生效（存檔由畫面層處理）
 export function claimBossTrait(run, traitId) {
   if (!run.paused || run.paused.type !== 'boss') return;
   if (TRAITS[traitId]) {
+    const old = slotTrait(run, TRAITS[traitId].slot, traitId);
+    if (old) { // 換掉同一格原本的部位：它的攻擊也一起拿掉
+      delete run.traits[old];
+      for (const [id, w] of Object.entries(WEAPONS)) if (w.trait === old && run.weapons[id] && !run.weapons[id].temp) delete run.weapons[id];
+    }
     run.traits[traitId] = (run.traits[traitId] || 0) + 1;
     for (const [id, w] of Object.entries(WEAPONS)) {
       if (w.trait !== traitId) continue;
@@ -761,7 +783,7 @@ export function rollCards(run) {
   for (const [id, w] of Object.entries(WEAPONS)) {
     if (run.weapons[id] || !w.trait) continue;
     const fusion = fusionIfAdded(run, w.trait);
-    pool.push({ id: `new:${id}`, kind: 'new', weapon: id, name: `新攻擊：${w.name}`, desc: `${w.desc}（只限這局）`, fusion, weight: fusion ? 3 : 1.6 });
+    pool.push({ id: `new:${id}`, kind: 'new', weapon: id, name: `新攻擊：${w.name}`, desc: `${w.desc}（只限這局、威力減半）`, fusion, weight: fusion ? 3 : 1.6 });
   }
   for (const c of STAT_CARDS) {
     if (c.id === 'heal' && run.player.hp >= run.player.maxHp * 0.8) continue;

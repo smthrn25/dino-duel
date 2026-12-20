@@ -2,7 +2,7 @@
 import { TRAITS } from '../data/traits.js';
 import { CELL_TRAITS, AQUA_TRAITS } from '../data/stages.js';
 
-export const SAVE_VERSION = 3; // 3：加入細胞／水生階段（開發者選定：舊存檔清掉重來）
+export const SAVE_VERSION = 4; // 3：加入細胞／水生階段（舊存檔清掉）；4：部位格子（上岸的永久特徵清掉，細胞／水生保留）
 export const PLAYER_COLORS = { skin: 0x2f8f83, belly: 0xd6e3b0, stripe: 0x1d4f48, accent: 0xffd36b };
 
 export function newGenome() {
@@ -39,6 +39,8 @@ const clone = (o) => JSON.parse(JSON.stringify(o));
 export function addTrait(genome, id) {
   const g = clone(genome);
   if (!TRAITS[id]) return g;
+  // 部位格子：同一格原本的部位被換掉
+  for (const t of Object.keys(g.traits)) if (t !== id && TRAITS[t]?.slot === TRAITS[id].slot) { delete g.traits[t]; g.order = g.order.filter((x) => x !== t); }
   if (!g.traits[id]) g.order.push(id);
   g.traits[id] = (g.traits[id] || 0) + 1;
   g.bossKills = (g.bossKills || 0) + 1;
@@ -81,12 +83,13 @@ export function serialize(genome) { return JSON.stringify(genome); }
 export function deserialize(text) {
   try {
     const g = JSON.parse(text);
-    if (!g || g.version !== SAVE_VERSION || typeof g.traits !== 'object') return null;
+    if (!g || (g.version !== SAVE_VERSION && g.version !== 3) || typeof g.traits !== 'object') return null;
+    if (g.version === 3) { g.traits = {}; g.order = []; g.bossKills = 0; } // 部位格子改版：上岸的永久特徵清掉重來（開發者選定）
     const out = newGenome();
     out.stage = ['cell', 'aqua', 'land'].includes(g.stage) ? g.stage : 'cell';
     for (const id of Object.keys(g.cellTraits || {})) if (CELL_TRAITS[id]) out.cellTraits[id] = 1;
     out.aquaTrait = AQUA_TRAITS[g.aquaTrait] ? g.aquaTrait : null;
-    for (const [id, lv] of Object.entries(g.traits)) if (TRAITS[id] && lv > 0) out.traits[id] = Math.floor(lv);
+    for (const [id, lv] of Object.entries(g.traits)) if (TRAITS[id] && lv > 0 && !Object.keys(out.traits).some((t) => TRAITS[t].slot === TRAITS[id].slot)) out.traits[id] = Math.floor(lv);
     out.order = (g.order || []).filter((t) => out.traits[t]);
     for (const t of Object.keys(out.traits)) if (!out.order.includes(t)) out.order.push(t);
     for (const k of ['runs', 'bestTime', 'bestKills', 'bossKills', 'cellTries', 'aquaTries']) out[k] = g[k] || 0;

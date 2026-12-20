@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRun, stepRun, chooseCard, claimBossTrait, weaponStats, bossFor, recompute } from '../src/game/survivor.js';
+import { SLOTS, SPECIES_TRAITS, BOSS_CHOICES } from '../src/data/traits.js';
 import { PLAYER, WEAPONS, BOSSES, MAP, PASSIVES, ANIMALS, HERDS } from '../src/data/survivor.js';
 import { TRAITS } from '../src/data/traits.js';
 
@@ -133,7 +134,7 @@ test('群獵：召喚小迅猛龍，會去咬怪', () => {
   const r = runWith({ packHunt: 2 });
   r.weapons.bite.cd = 1e9;
   stepRun(r, still, DT);
-  assert.equal(r.minions.length, 3); // 基本 2 隻＋等級 2 多 1 隻
+  assert.equal(r.minions.length, 4); // 基本 3 隻＋等級 2 多 1 隻
   const e = addEnemy(r, 5, 0, 40);
   for (let i = 0; i < 240 && !e.dead; i++) stepRun(r, still, DT);
   assert.ok(e.dead);
@@ -168,7 +169,7 @@ test('組合進化：兩個特徵都有就合成，並取代原本的攻擊', ()
 });
 
 test('這局暫時拿到的攻擊也算進組合進化', () => {
-  const r = runWith({ thickTail: 1 });
+  const r = runWith({ strongLegs: 1 });
   r.paused = { type: 'levelup', cards: [{ id: 'new:tailClub', kind: 'new', weapon: 'tailClub' }] };
   chooseCard(r, 'new:tailClub');
   assert.ok(hasTrait(r, 'clubTail'));
@@ -252,4 +253,46 @@ test('動物小特徵：鱷魚對大王傷害、恐狼殺怪回血', () => {
   addEnemy(r, 1.5, 0, 1);
   for (let i = 0; i < 60; i++) stepRun(r, still, DT);
   assert.ok(r.player.hp > 50);
+});
+
+// ---- 部位格子 ----
+test('部位格子：每個特徵都有格子，每隻大王的部位都在不同格', () => {
+  for (const [id, t] of Object.entries(TRAITS)) assert.ok(SLOTS.includes(t.slot), id);
+  for (const [sp, ids] of Object.entries(SPECIES_TRAITS)) assert.equal(new Set(ids.map((id) => TRAITS[id].slot)).size, ids.length, sp);
+});
+
+test('部位格子：吸收同一格的新部位會換掉舊的（攻擊也一起換），同一個就升級', () => {
+  const r = createRun({ traits: { thickTail: 1 } }, 1); noSpawn(r);
+  assert.ok(r.weapons.tailSweep);
+  r.paused = { type: 'boss', options: [] };
+  claimBossTrait(r, 'clubTail');
+  assert.equal(r.traits.thickTail, undefined);
+  assert.equal(r.traits.clubTail, 1);
+  assert.equal(r.weapons.tailSweep, undefined);
+  assert.ok(r.weapons.tailClub);
+  r.paused = { type: 'boss', options: [] };
+  claimBossTrait(r, 'clubTail');
+  assert.equal(r.traits.clubTail, 2);
+});
+
+test('部位格子：換掉部位後組合進化會消失', () => {
+  const r = createRun({ traits: { trexJaw: 1, roarThroat: 1 } }, 1); noSpawn(r);
+  assert.ok(r.fusions.fearMaw);
+  r.paused = { type: 'boss', options: [] };
+  claimBossTrait(r, 'frill');
+  assert.equal(r.fusions.fearMaw, undefined);
+});
+
+test('大王：打倒後從牠的部位隨機給 3 個選，寫出會換掉什麼；混種每格最多一個', () => {
+  const r = createRun({ traits: { trexJaw: 1 } }, 1); noSpawn(r);
+  r.nextBossAt = 0; r.bossCount = 1; // 第二隻＝暴龍
+  for (let i = 0; i < 5 && !r.boss; i++) stepRun(r, still, DT);
+  r.boss.hp = 1; r.boss.x = r.player.x + 2; r.boss.z = r.player.z;
+  for (let i = 0; i < 120 && !r.paused; i++) stepRun(r, still, DT);
+  assert.equal(r.paused.type, 'boss');
+  assert.equal(r.paused.options.length, Math.min(BOSS_CHOICES, SPECIES_TRAITS.trex.length));
+  for (let i = 4; i < 12; i++) {
+    const info = bossFor(r, i);
+    assert.equal(new Set(info.traitIds.map((t) => TRAITS[t].slot)).size, info.traitIds.length);
+  }
 });

@@ -268,3 +268,8 @@ h2 { margin: 0; font-size: 22px; font-weight: 800; letter-spacing: 4px; text-sha
 #hub-stage span.done { color: #bfffe0; border-color: rgba(92,255,176,.5); }
 #hub-stage span.now { color: #1a1030; background: var(--gold); border-color: var(--gold); font-weight: 700; }
 #hub-stage i { font-style: normal; opacity: .6; }
+
+/* 部位格子 */
+.absorb .swap { margin-top: 6px; font-size: 11px; color: #ff9fb6; }
+.slotrow .src { display: inline-block; font-size: 10px; padding: 0 6px; margin-right: 4px; border-radius: 8px; background: rgba(255,211,107,.18); color: var(--gold); }
+.slotrow.empty { opacity: .55; }

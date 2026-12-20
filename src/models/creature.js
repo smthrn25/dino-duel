@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { taper, materials, mesh, pivot, settleOnGround, phases, clamp01 } from './kit.js';
-import { LEVEL } from '../data/traits.js';
+import { LEVEL, TRAITS } from '../data/traits.js';
+import { SPECIES } from '../data/species.js';
 
 // 進化模式的生物：一隻原始爬行獸，吸收的特徵會長出對應部位（等級越高部位越大）
 // genome.traits = { 特徵 id: 等級 }
@@ -17,6 +18,13 @@ export function buildCreature(colors = {}, genome = { traits: {} }) {
   // 動物部位的材質記下是哪種動物，拿到時畫面層可以讓它發光
   for (const [k, ids] of Object.entries({ mammoth: ['fur', 'furDark'], smilodon: ['fang'], direwolf: ['mane'], glyptodon: ['shell', 'shellDark'],
     crocodile: ['scale'], porcupine: ['quill', 'quillDark'], cheetah: ['gold', 'spot'] })) for (const id of ids) M[id].userData.animal = k;
+  // 部位格子：每一格用那種恐龍自己的顏色，一眼看得出是哪幾種恐龍拼起來的
+  const SP = {};
+  for (const [id, sp] of Object.entries(SPECIES)) SP[id] = materials({ skin: sp.colors.skin, belly: sp.colors.belly, stripe: sp.colors.stripe, accent: sp.colors.frillColor ?? sp.colors.feather ?? sp.colors.plate ?? sp.colors.belly, plate: sp.colors.plate ?? sp.colors.stripe });
+  const inSlot = (slot) => Object.keys(T).find((t) => T[t] > 0 && TRAITS[t]?.slot === slot);
+  const slotM = (slot) => { const t = inSlot(slot); return t ? SP[TRAITS[t].source] : M; };
+  const headM = slotM('head'), neckM = slotM('neck'), backM = slotM('back'), bodyM = slotM('body'), frontM = slotM('front'), hindM = slotM('hind'), tailM = slotM('tail');
+  const bulk = lv('thickHide') ? 1.18 + 0.05 * lv('thickHide') : lv('boneArmor') ? 1.1 : lv('swift') ? 0.88 : 1; // 身體粗細
   const A = genome.animals || {}; // 這局打獸群拿到的動物小特徵 { 動物 id: 等級 }
   const al = (id) => A[id] || 0;
   const asz = (id) => 0.85 + 0.15 * al(id); // 動物部位：Lv1 1.0 → Lv3 1.3
@@ -24,55 +32,59 @@ export function buildCreature(colors = {}, genome = { traits: {} }) {
   const parts = {};
 
   // 強壯後腿：後腿變長，身體前傾像要撲出去
-  const legBoost = lv('strongLegs') ? 1.35 * sz('strongLegs') : 1;
+  const legBoost = lv('strongLegs') ? 1.5 * sz('strongLegs') : lv('sickleClaw') ? 1.2 : 1;
 
   const hips = parts.hips = pivot(0, 1.1, 0); root.add(hips);
-  hips.add(mesh(taper(1.3, 0.95, 1.05, 0.95, 0.95), M.skin, 0, 0, 0));
+  hips.add(mesh(taper(1.3, 0.95 * bulk, 1.05 * bulk, 0.95, 0.95), bodyM.skin, 0, 0, 0));
   hips.add(mesh(taper(1.1, 0.25, 0.85, 0.9, 0.9), M.belly, 0.05, -0.42, 0));
   const chest = parts.chest = pivot(0.65, 0, 0); hips.add(chest);
   chest.rotation.z = lv('strongLegs') ? -0.18 : -0.04;
-  chest.add(mesh(taper(1.3, 0.95, 1.0, 0.85, 0.85), M.skin, 0.6, 0, 0));
+  chest.add(mesh(taper(1.3, 0.95 * bulk, 1.0 * bulk, 0.85, 0.85), bodyM.skin, 0.6, 0, 0));
   chest.add(mesh(taper(1.1, 0.25, 0.8, 0.85, 0.85), M.belly, 0.6, -0.42, 0));
-  for (let i = 0; i < 3; i++) chest.add(mesh(new THREE.BoxGeometry(0.14, 0.06, 0.9 - i * 0.06), M.stripe, 0.15 + i * 0.35, 0.49, 0));
+  for (let i = 0; i < 3; i++) chest.add(mesh(new THREE.BoxGeometry(0.14, 0.06, 0.9 - i * 0.06), bodyM.stripe, 0.15 + i * 0.35, 0.49 * bulk, 0));
 
   // 頭
   const head = parts.head = pivot(1.3, 0.12, 0); chest.add(head);
   head.rotation.z = -0.05;
-  const jawSize = lv('trexJaw') ? 1.45 * sz('trexJaw') : 1;
+  const jawSize = lv('trexJaw') ? 1.85 * sz('trexJaw') : lv('hornTrio') ? 1.25 * sz('hornTrio') : 1; // 暴龍頭超大
   const skull = pivot(0, 0, 0); head.add(skull);
   skull.scale.setScalar(jawSize);
-  skull.add(mesh(taper(0.95, 0.6, 0.62, 0.7, 0.65), M.skin, 0.42, 0.04, 0));
+  if (lv('packHunt')) skull.scale.set(1.35 * sz('packHunt'), 0.8, 0.75); // 迅猛龍頭：細長
+  skull.add(mesh(taper(0.95, 0.6, 0.62, lv('trexJaw') ? 0.9 : 0.7, 0.65), headM.skin, 0.42, 0.04, 0));
   for (const s of [-1, 1]) {
     skull.add(mesh(new THREE.BoxGeometry(0.14, 0.14, 0.05), M.accent, 0.28, 0.2, s * 0.3));
     skull.add(mesh(new THREE.BoxGeometry(0.06, 0.11, 0.06), M.pupil, 0.31, 0.2, s * 0.31));
   }
   const jaw = parts.jaw = pivot(0.08, -0.2, 0); skull.add(jaw);
-  jaw.add(mesh(taper(0.8, 0.18, 0.5, 0.6, 0.6), M.belly, 0.38, -0.04, 0));
+  jaw.add(mesh(taper(0.8, 0.18, 0.5, 0.6, 0.6), headM.belly, 0.38, -0.04, 0));
   if (lv('trexJaw')) { // 暴龍顎：一排利牙
     for (const s of [-1, 1]) for (let i = 0; i < 4; i++) {
-      skull.add(mesh(new THREE.ConeGeometry(0.04, 0.12, 4), M.tooth, 0.35 + i * 0.13, -0.24, s * (0.24 - i * 0.02)).rotateX(Math.PI));
-      jaw.add(mesh(new THREE.ConeGeometry(0.035, 0.1, 4), M.tooth, 0.32 + i * 0.12, 0.08, s * (0.2 - i * 0.02)));
+      skull.add(mesh(new THREE.ConeGeometry(0.055, 0.18, 4), M.tooth, 0.35 + i * 0.13, -0.26, s * (0.25 - i * 0.02)).rotateX(Math.PI));
+      jaw.add(mesh(new THREE.ConeGeometry(0.05, 0.15, 4), M.tooth, 0.32 + i * 0.12, 0.1, s * (0.21 - i * 0.02)));
     }
-    skull.add(mesh(new THREE.BoxGeometry(0.26, 0.07, 0.1), M.stripe, 0.27, 0.32, 0.22).rotateZ(-0.2));
-    skull.add(mesh(new THREE.BoxGeometry(0.26, 0.07, 0.1), M.stripe, 0.27, 0.32, -0.22).rotateZ(-0.2));
+    skull.add(mesh(new THREE.BoxGeometry(0.3, 0.1, 0.12), headM.stripe, 0.27, 0.34, 0.22).rotateZ(-0.2));
+    skull.add(mesh(new THREE.BoxGeometry(0.3, 0.1, 0.12), headM.stripe, 0.27, 0.34, -0.22).rotateZ(-0.2));
+    skull.add(mesh(new THREE.BoxGeometry(0.55, 0.16, 0.5), headM.skin, 0.25, 0.3, 0)); // 方方的大頭頂
   }
   if (lv('hornTrio')) { // 三角角
     const h = sz('hornTrio');
     for (const s of [-1, 1]) {
-      const brow = mesh(new THREE.ConeGeometry(0.09 * h, 0.95 * h, 5), M.horn, 0.38, 0.5, s * 0.2);
+      const brow = mesh(new THREE.ConeGeometry(0.11 * h, 1.2 * h, 5), M.horn, 0.38, 0.55, s * 0.2);
       brow.rotation.set(s * -0.12, 0, -1.05);
       skull.add(brow);
     }
     const nose = mesh(new THREE.ConeGeometry(0.08 * h, 0.4 * h, 5), M.horn, 0.8, 0.24, 0);
     nose.rotation.z = -0.5;
     skull.add(nose);
+    skull.add(mesh(new THREE.ConeGeometry(0.16, 0.3, 4), headM.stripe, 0.92, -0.06, 0).rotateZ(-Math.PI / 2)); // 鳥喙
   }
+  if (inSlot('neck')) chest.add(mesh(new THREE.BoxGeometry(0.55, 0.8 * bulk, 0.85 * bulk), neckM.skin, 1.12, 0.05, 0)); // 脖子換成那種恐龍的顏色
   if (lv('frill')) { // 頸盾
-    const f = sz('frill');
+    const f = 1.3 * sz('frill');
     const frill = parts.frill = pivot(0.05 * jawSize, 0.2 * jawSize, 0); head.add(frill);
     frill.rotation.z = 0.85;
-    frill.add(mesh(new THREE.CylinderGeometry(0.85 * f, 0.85 * f, 0.1, 6), M.accent, -0.05, 0.45 * f, 0).rotateZ(Math.PI / 2));
-    frill.add(mesh(new THREE.CylinderGeometry(0.55 * f, 0.55 * f, 0.12, 6), M.stripe, -0.06, 0.45 * f, 0).rotateZ(Math.PI / 2));
+    frill.add(mesh(new THREE.CylinderGeometry(0.85 * f, 0.85 * f, 0.1, 6), neckM.accent, -0.05, 0.45 * f, 0).rotateZ(Math.PI / 2));
+    frill.add(mesh(new THREE.CylinderGeometry(0.55 * f, 0.55 * f, 0.12, 6), neckM.stripe, -0.06, 0.45 * f, 0).rotateZ(Math.PI / 2));
     for (let i = 0; i < 7; i++) {
       const a = -Math.PI * 0.45 + (i / 6) * Math.PI * 0.9;
       const sp = mesh(new THREE.ConeGeometry(0.08, 0.25, 4), M.horn, -0.05, 0.45 * f + Math.cos(a) * 0.9 * f, Math.sin(a) * 0.9 * f);
@@ -81,16 +93,16 @@ export function buildCreature(colors = {}, genome = { traits: {} }) {
     }
   }
   if (lv('roarThroat')) { // 咆哮喉：紅色喉囊＋頸背刺
-    const r = sz('roarThroat');
-    const sac = mesh(new THREE.IcosahedronGeometry(0.3 * r, 0), M.accent, 0.2, -0.38, 0);
+    const r = 1.35 * sz('roarThroat');
+    const sac = mesh(new THREE.IcosahedronGeometry(0.3 * r, 0), M.gillRed, 0.2, -0.38, 0);
     sac.scale.set(1.3, 0.8, 1);
     head.add(sac);
     parts.sac = sac;
-    for (let i = 0; i < 3; i++) chest.add(mesh(new THREE.ConeGeometry(0.08 * r, 0.32 * r, 4), M.accent, 1.0 + i * 0.15, 0.55, 0).rotateZ(-0.3));
+    for (let i = 0; i < 4; i++) chest.add(mesh(new THREE.ConeGeometry(0.09 * r, 0.36 * r, 4), neckM.stripe, 0.95 + i * 0.13, 0.55 * bulk, 0).rotateZ(-0.3));
   }
   if (lv('chargeInstinct')) { // 衝鋒本能：肩膀隆起＋棘
-    const c = sz('chargeInstinct');
-    chest.add(mesh(new THREE.IcosahedronGeometry(0.45 * c, 0), M.skin, 0.75, 0.45, 0));
+    const c = 1.35 * sz('chargeInstinct');
+    chest.add(mesh(new THREE.IcosahedronGeometry(0.45 * c, 0), backM.skin, 0.75, 0.45 * bulk, 0));
     for (const s of [-1, 0, 1]) chest.add(mesh(new THREE.ConeGeometry(0.08 * c, 0.4 * c, 4), M.horn, 0.75 + s * 0.15, 0.85 * c, s * 0.18));
   }
   if (lv('thickHide')) { // 厚皮：背上一排骨板
@@ -98,31 +110,33 @@ export function buildCreature(colors = {}, genome = { traits: {} }) {
     for (let i = 0; i < 5; i++) {
       const host = i < 2 ? hips : chest;
       const x = i < 2 ? -0.35 + i * 0.5 : 0.1 + (i - 2) * 0.42;
-      host.add(mesh(new THREE.BoxGeometry(0.32 * k, 0.16 * k, 0.32 * k), M.plate, x, 0.52, 0.28).rotateX(0.3));
-      host.add(mesh(new THREE.BoxGeometry(0.32 * k, 0.16 * k, 0.32 * k), M.plate, x, 0.52, -0.28).rotateX(-0.3));
+      host.add(mesh(new THREE.BoxGeometry(0.34 * k, 0.18 * k, 0.34 * k), bodyM.stripe, x, 0.52 * bulk, 0.3 * bulk).rotateX(0.3));
+      host.add(mesh(new THREE.BoxGeometry(0.34 * k, 0.18 * k, 0.34 * k), bodyM.stripe, x, 0.52 * bulk, -0.3 * bulk).rotateX(-0.3));
     }
   }
 
   if (lv('dorsalSpikes')) { // 背甲尖刺：背上一排高高的尖刺
-    const k = sz('dorsalSpikes');
+    const k = 1.3 * sz('dorsalSpikes');
     for (let i = 0; i < 6; i++) {
       const host = i < 3 ? hips : chest, x = i < 3 ? -0.45 + i * 0.4 : 0.05 + (i - 3) * 0.38;
-      host.add(mesh(new THREE.ConeGeometry(0.1 * k, (0.55 + (i % 2) * 0.15) * k, 4), M.horn, x, 0.62 + 0.2 * k, 0));
+      host.add(mesh(new THREE.ConeGeometry(0.13 * k, (0.7 + (i % 2) * 0.2) * k, 4), M.horn, x, (0.62 + 0.25 * k) * bulk, 0));
+      host.add(mesh(new THREE.BoxGeometry(0.36, 0.12, 0.7 * bulk), backM.plate, x, 0.5 * bulk, 0)); // 背甲底板
     }
   }
   if (lv('boneArmor')) { // 骨甲：側面一排厚骨板
     const k = sz('boneArmor');
     for (let i = 0; i < 4; i++) for (const sd of [-1, 1]) {
       const host = i < 2 ? hips : chest, x = i < 2 ? -0.3 + i * 0.5 : 0.2 + (i - 2) * 0.5;
-      host.add(mesh(new THREE.BoxGeometry(0.42 * k, 0.32 * k, 0.12), M.plate, x, 0.1, sd * 0.58));
+      host.add(mesh(new THREE.BoxGeometry(0.46 * k, 0.38 * k, 0.14), bodyM.plate, x, 0.1, sd * 0.6 * bulk));
+      host.add(mesh(new THREE.ConeGeometry(0.06 * k, 0.22 * k, 4), M.horn, x, 0.1, sd * 0.72 * bulk).rotateX(sd * Math.PI / 2));
     }
   }
   if (lv('packHunt')) { // 群獵：頭頂羽冠
     const k = sz('packHunt');
-    for (let i = 0; i < 3; i++) skull.add(mesh(new THREE.BoxGeometry(0.12, (0.32 - i * 0.06) * k, 0.06), M.accent, 0.15 - i * 0.14, 0.42 + 0.1 * k, 0).rotateZ(0.4));
+    for (let i = 0; i < 4; i++) skull.add(mesh(new THREE.BoxGeometry(0.14, (0.42 - i * 0.07) * k, 0.07), headM.accent, 0.2 - i * 0.13, 0.42 + 0.12 * k, 0).rotateZ(0.5)); // 羽冠
   }
   if (lv('swift')) { // 迅捷：身上的速度條紋
-    for (let i = 0; i < 3; i++) for (const sd of [-1, 1]) chest.add(mesh(new THREE.BoxGeometry(0.5, 0.05, 0.02), M.accent, 0.3 + i * 0.12, 0.25 - i * 0.12, sd * 0.51).rotateZ(-0.3));
+    for (let i = 0; i < 4; i++) for (const sd of [-1, 1]) for (const host of [hips, chest]) host.add(mesh(new THREE.BoxGeometry(0.55, 0.07, 0.03), bodyM.accent, (host === chest ? 0.3 : -0.2) + i * 0.13, 0.3 - i * 0.12, sd * 0.47 * bulk).rotateZ(-0.35)); // 迅捷紋
   }
 
   // ---- 動物小特徵（只限這局）：放大、跟綠色身體對比強、從上往下看得到 ----
@@ -231,7 +245,7 @@ export function buildCreature(colors = {}, genome = { traits: {} }) {
   if (aq === 'electro') for (let i = 0; i < 6; i++) skull.add(mesh(new THREE.BoxGeometry(0.07, 0.07, 0.07), M.electro, 0.6 + (i % 3) * 0.12, 0.25, (i < 3 ? -1 : 1) * 0.2)); // 電感應：吻部發光的小點
 
   // 尾巴（粗尾：更粗更長，尾端有骨刺）
-  const tailThick = lv('thickTail') ? 1.2 * sz('thickTail') : 1;
+  const tailThick = lv('thickTail') ? 1.45 * sz('thickTail') : lv('clubTail') ? 1.1 : 1;
   let parent = hips; let px = -0.65; let size = 0.72 * tailThick;
   parts.tail = [];
   const segs = lv('thickTail') ? 6 : 5;
@@ -239,7 +253,7 @@ export function buildCreature(colors = {}, genome = { traits: {} }) {
     const seg = pivot(px, i === 0 ? 0.05 : 0, 0); parent.add(seg);
     seg.rotation.z = i === 0 ? 0.15 : 0.02;
     const len = (0.62 - i * 0.05) * (lv('thickTail') ? 1.15 : 1);
-    seg.add(mesh(taper(len, size, size * 0.95, 0.72, 0.72), M.skin, -len / 2, 0, 0).rotateY(Math.PI));
+    seg.add(mesh(taper(len, size, size * 0.95, 0.72, 0.72), tailM.skin, -len / 2, 0, 0).rotateY(Math.PI));
     if (i === segs - 1 && lv('thickTail')) {
       for (const s of [-1, 1]) seg.add(mesh(new THREE.ConeGeometry(0.07, 0.35, 4), M.horn, -len * 0.7, 0.05, s * 0.18).rotateX(s * 1.2));
     }
@@ -247,28 +261,34 @@ export function buildCreature(colors = {}, genome = { traits: {} }) {
     parent = seg; px = -len; size *= 0.72;
   }
   if (lv('clubTail')) { // 尾錘
-    const k = sz('clubTail');
+    const k = 1.6 * sz('clubTail');
     const club = pivot(px, 0, 0); parent.add(club);
-    club.add(mesh(new THREE.DodecahedronGeometry(0.32 * k, 0), M.plate, -0.15, 0, 0));
-    for (const sd of [-1, 1]) club.add(mesh(new THREE.DodecahedronGeometry(0.2 * k, 0), M.plate, -0.15, 0, sd * 0.22 * k));
+    club.add(mesh(new THREE.DodecahedronGeometry(0.32 * k, 0), tailM.plate, -0.2 * k, 0, 0));
+    for (const sd of [-1, 1]) club.add(mesh(new THREE.DodecahedronGeometry(0.2 * k, 0), tailM.plate, -0.2 * k, 0, sd * 0.24 * k));
   }
 
   // 四條腿
   parts.legs = [];
   const addLeg = (host, x, z, upper, lower, front, w) => {
+    const LM = front ? frontM : hindM;
     const top = pivot(x, -0.3, z); host.add(top);
-    top.add(mesh(taper(upper, 0.42 * w, 0.38 * w, 0.75, 0.8).rotateZ(-Math.PI / 2), M.skin, 0, -upper / 2, 0));
+    top.add(mesh(taper(upper, 0.42 * w, 0.38 * w, 0.75, 0.8).rotateZ(-Math.PI / 2), LM.skin, 0, -upper / 2, 0));
     const knee = pivot(0, -upper, 0); top.add(knee);
-    knee.add(mesh(new THREE.BoxGeometry(0.28 * w, lower, 0.3 * w), M.skin, 0, -lower / 2, 0));
+    knee.add(mesh(new THREE.BoxGeometry(0.28 * w, lower, 0.3 * w), LM.skin, 0, -lower / 2, 0));
     const foot = pivot(0, -lower, 0); knee.add(foot);
-    foot.add(mesh(new THREE.BoxGeometry(0.42 * w, 0.12, 0.38 * w), M.skin, 0.08, -0.06, 0));
-    for (const t of [-1, 0, 1]) foot.add(mesh(new THREE.ConeGeometry(0.04, 0.12, 4), M.claw, 0.32, -0.06, t * 0.12).rotateZ(-Math.PI / 2));
-    if (lv('sickleClaw')) { const c = mesh(new THREE.ConeGeometry(0.07, 0.4 * sz('sickleClaw'), 4), M.claw, 0.15, 0.12, 0); c.rotation.z = -0.5; foot.add(c); }
+    foot.add(mesh(new THREE.BoxGeometry(0.42 * w, 0.12, 0.38 * w), LM.skin, 0.08, -0.06, 0));
+    for (const t of [-1, 0, 1]) foot.add(mesh(new THREE.ConeGeometry(0.04 * w, 0.12 * w, 4), front && lv('pillarLegs') ? M.horn : M.claw, 0.32 * w, -0.06, t * 0.12 * w).rotateZ(-Math.PI / 2));
+    if (!front && lv('sickleClaw')) { const c = mesh(new THREE.ConeGeometry(0.1, 0.6 * sz('sickleClaw'), 4), M.claw, 0.15, 0.15, 0); c.rotation.z = -0.5; foot.add(c); } // 鐮刀爪
+    if (front && lv('featherClaws')) { // 羽爪：前腳長羽毛＋大爪
+      const k = sz('featherClaws');
+      for (let i = 0; i < 4; i++) top.add(mesh(new THREE.BoxGeometry(0.06, 0.4 * k, 0.22), LM.accent, -0.2 - i * 0.04, -0.15 - i * 0.12, Math.sign(z) * 0.12).rotateZ(0.5));
+      for (const t of [-1, 1]) foot.add(mesh(new THREE.ConeGeometry(0.06, 0.35 * k, 4), M.claw, 0.3, 0.02, t * 0.08).rotateZ(-1.2));
+    }
     parts.legs.push({ top, knee, foot, side: Math.sign(z), front });
   };
   for (const s of [-1, 1]) {
-    addLeg(hips, -0.05, s * 0.48, 0.5 * legBoost, 0.42 * legBoost, false, lv('strongLegs') ? 1.3 : 1);
-    addLeg(chest, 0.95, s * 0.48, 0.48, 0.4, true, 1);
+    addLeg(hips, -0.05, s * 0.48 * bulk, 0.5 * legBoost, 0.42 * legBoost, false, lv('strongLegs') ? 1.5 : lv('sickleClaw') ? 0.9 : 1);
+    addLeg(chest, 0.95, s * 0.48 * bulk, 0.48, 0.4, true, lv('pillarLegs') ? 1.6 + 0.1 * lv('pillarLegs') : lv('featherClaws') ? 0.85 : 1); // 柱腳：粗壯的柱子
   }
 
   root.userData.parts = parts;

@@ -11,6 +11,16 @@ test('永久吸收：新特徵、重複吸收升級', () => {
   assert.equal(g.bossKills, 3);
 });
 
+test('部位格子：存檔裡同一格只留最新吸收的；舊版（v3）上岸特徵清掉、細胞／水生保留', () => {
+  let g = addTrait(newGenome(), 'thickTail');
+  g = addTrait(g, 'clubTail');
+  assert.deepEqual(g.traits, { clubTail: 1 });
+  const v3 = deserialize(JSON.stringify({ version: 3, stage: 'land', cellTraits: { flagellum: 1 }, aquaTrait: 'gill', traits: { trexJaw: 2 }, order: ['trexJaw'] }));
+  assert.deepEqual(v3.traits, {});
+  assert.equal(v3.stage, 'land');
+  assert.equal(v3.aquaTrait, 'gill');
+});
+
 test('不存在的特徵不會被加進去', () => {
   assert.deepEqual(addTrait(newGenome(), 'nope').traits, {});
 });
