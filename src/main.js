@@ -43,14 +43,21 @@ const clawRing = new ClawRing(scene);
 let hazardMeshes = new Set(); // 目前畫在場上的震地波
 const input = new Input($('#app'));
 
+// 直向、橫向都能玩：直拿時鏡頭更高、更俯視，看得到上下更多範圍
+let portrait = false;
 function resize() {
   const w = window.innerWidth, h = window.innerHeight;
   renderer.setSize(w, h, false);
   camera.aspect = w / h;
-  camera.fov = w / h < 1.5 ? 58 : 48;
+  portrait = w / h < 1;
+  camera.fov = portrait ? 66 : w / h < 1.5 ? 58 : 48;
   camera.updateProjectionMatrix();
+  rig.height = portrait ? 25 : 19;
+  rig.back = portrait ? 11 : 14;
+  rig.lookAhead = portrait ? 0.5 : 1.5;
 }
 window.addEventListener('resize', resize);
+window.addEventListener('orientationchange', () => setTimeout(resize, 150)); // iOS 轉向後尺寸要晚一點才更新
 resize();
 
 // ---- 遊戲狀態 ----
@@ -420,16 +427,16 @@ function frame(now) {
   game.t += dt;
 
   if (game.mode === 'title') {
-    const a = Math.sin(game.t * 0.25) * 0.35;
-    camera.position.set(Math.sin(a) * 20, 11, Math.cos(a) * 20);
-    camera.lookAt(0, 3.4, 0);
+    const a = Math.sin(game.t * 0.25) * 0.35, far = portrait ? 1.9 : 1;
+    camera.position.set(Math.sin(a) * 20 * far, 11 * far, Math.cos(a) * 20 * far);
+    camera.lookAt(0, portrait ? 1.5 : 3.4, 0);
     game.showcase[0]?.userData.animate('idle', game.t);
     game.showcase[1]?.userData.animate('idle', game.t + 1.3);
     arena.update(game.t, { x: 0, z: 0 });
   } else if (game.mode === 'hub') {
     const m = game.showcase[0];
     if (m) { m.rotation.y = game.t * 0.5; m.userData.animate('idle', game.t); }
-    const sc = creatureSpecies(game.genome).scale; // 生物長大了鏡頭就拉遠
+    const sc = creatureSpecies(game.genome).scale * (portrait ? 1.6 : 1); // 生物長大了（或直拿）鏡頭就拉遠
     camera.position.set(0, 4.2 * sc, 9.5 * sc);
     camera.lookAt(0, 1.3 * sc, 0);
     arena.update(game.t, { x: 0, z: 0 });
