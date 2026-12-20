@@ -21,6 +21,7 @@
  <symbol id="i-guard" viewBox="0 0 24 24"><path fill="currentColor" d="M12 2l8 3v6c0 5-3.4 9.3-8 11-4.6-1.7-8-6-8-11V5z"/></symbol>
     <symbol id="i-grab" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" d="M5 13V8a2 2 0 014 0v4M9 11V6a2 2 0 014 0v6M13 11V7a2 2 0 014 0v6M17 12a2 2 0 014 0v2c0 4-3 7-7 7h-2c-3 0-5-2-6-4l-2-4a2 2 0 013-2l1 1"/></symbol>
     <symbol id="i-special" viewBox="0 0 24 24"><path fill="currentColor" d="M12 1l2.6 7.2L22 9l-5.8 4.6L18 21l-6-4.2L6 21l1.8-7.4L2 9l7.4-.8z"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path fill="currentColor" d="M6 4h4v16H6zM14 4h4v16h-4z"/></symbol>
     <symbol id="i-sound" viewBox="0 0 24 24"><path fill="currentColor" d="M4 9h4l5-4v14l-5-4H4z"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M16 8.5a5 5 0 010 7M18.5 6a8.5 8.5 0 010 12"/></symbol>
     <symbol id="i-mute" viewBox="0 0 24 24"><path fill="currentColor" d="M4 9h4l5-4v14l-5-4H4z"/><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M16 9l5 6M21 9l-5 6"/></symbol>
     <symbol id="i-exit" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" d="M6 6l12 12M18 6L6 18"/></symbol>
@@ -30,33 +31,43 @@
   <div id="app">
     <canvas id="view"></canvas>
 
-    <!-- 戰鬥 HUD -->
+    <!-- 割草 HUD -->
     <div id="hud" class="hidden">
+      <div class="xpbar"><div class="fill" id="xp-fill"></div><span id="xp-lv">Lv1</span></div>
       <div class="plate left">
-        <div class="portrait" id="p-por"></div>
-        <div class="info"><div class="name" id="p-name"></div><div class="bar"><div class="lag" id="p-lag"></div><div class="fill" id="p-hp"></div></div><div class="energy"><div class="fill" id="p-en"></div></div></div>
+        <div class="portrait">你</div>
+        <div class="info"><div class="name" id="hp-text"></div><div class="bar"><div class="lag" id="p-lag"></div><div class="fill" id="p-hp"></div></div></div>
       </div>
-      <div class="plate right">
-        <div class="portrait" id="e-por"></div>
-        <div class="info"><div class="name" id="e-name"></div><div class="bar"><div class="lag" id="e-lag"></div><div class="fill" id="e-hp"></div></div><div class="energy"><div class="fill" id="e-en"></div></div></div>
-      </div>
+      <div class="run-stats"><div id="run-time">0:00</div><div class="kills" id="run-kills">擊殺 0</div></div>
       <div class="top-buttons">
-        <button class="icon" id="btn-exit" aria-label="離開"><svg><use href="#i-exit"/></svg></button>
+        <button class="icon" id="btn-pause" aria-label="暫停"><svg><use href="#i-pause"/></svg></button>
         <button class="icon mute-toggle" aria-label="靜音"><svg><use href="#i-sound"/></svg></button>
       </div>
+      <div id="bossbar" class="hidden"><div class="bname" id="boss-name"></div><div class="bar"><div class="lag" id="b-lag"></div><div class="fill" id="b-hp"></div></div></div>
       <div id="stick-zone"></div>
       <div id="stick"><div class="knob"></div></div>
-      <div class="actions">
-        <button class="act light" data-action="light"><svg><use id="ico-light" href="#i-bite"/></svg><span id="lbl-light">輕攻擊</span></button>
-        <button class="act heavy" data-action="heavy"><svg><use id="ico-heavy" href="#i-swing"/></svg><span id="lbl-heavy">重攻擊</span></button>
-        <button class="act guard" data-action="guard"><svg><use href="#i-guard"/></svg><span>防禦</span><small>點＝閃避</small><i class="cd"></i></button>
-        <button class="act grab" data-action="grab"><svg><use href="#i-grab"/></svg><span id="lbl-grab">抓投</span></button>
-        <button class="act special" data-action="special"><svg><use href="#i-special"/></svg><span id="lbl-special">必殺</span><i class="charge"></i></button>
-      </div>
       <div id="foe-arrow"><div class="tri"></div></div>
       <div id="banner"></div>
       <div id="floaters"></div>
+      <div id="hurt-vignette"></div>
     </div>
+
+    <!-- 升級／打王：選卡 -->
+    <section id="screen-cards" class="screen hidden">
+      <div class="kicker" id="cards-kicker"></div>
+      <h2 id="cards-title"></h2>
+      <div id="card-list"></div>
+      <p class="hint" id="cards-hint"></p>
+    </section>
+
+    <!-- 暫停 -->
+    <section id="screen-pause" class="screen hidden">
+      <h2>暫停</h2>
+      <div class="row">
+        <button class="cta" id="btn-resume">繼續</button>
+        <button class="ghost big" id="btn-giveup">結束這局</button>
+      </div>
+    </section>
 
     <!-- 標題 -->
     <section id="screen-title" class="screen">
@@ -70,43 +81,36 @@
           <button class="cta" id="btn-continue">開始進化</button>
           <button class="ghost big hidden" id="btn-new">重新開始</button>
         </div>
-        <p class="hint">打贏對手就能吸收牠的特徵　一路進化下去</p>
+        <p class="hint">只用搖桿移動　攻擊全自動　打倒大王吸收牠的特徵</p>
       </div>
     </section>
 
-    <!-- 巢穴：自己的生物＋下一個對手 -->
+    <!-- 巢穴：自己的生物＋紀錄 -->
     <section id="screen-hub" class="screen hidden">
       <div class="select-top">
         <button class="ghost" id="btn-hub-back"><svg><use href="#i-back"/></svg>標題</button>
-        <div class="hub-stats" id="hub-stats"></div>
+        <h2>巢穴</h2>
         <button class="icon mute-toggle" aria-label="靜音"><svg><use href="#i-sound"/></svg></button>
       </div>
       <div id="hub-panels">
         <div class="card me" id="hub-me"></div>
-        <div class="card foe" id="hub-foe"></div>
+        <div class="card foe" id="hub-rec"></div>
       </div>
       <div class="select-bottom">
-        <div class="hub-note" id="hub-note"></div>
-        <button class="cta" id="btn-fight">迎戰</button>
+        <div class="hub-note">只用搖桿移動，攻擊全自動。撿基因升級（只限這局），打倒大王可以永久吸收牠的特徵。</div>
+        <button class="cta" id="btn-go">出發</button>
       </div>
     </section>
 
-    <!-- 吸收特徵 -->
-    <section id="screen-absorb" class="screen hidden">
-      <div class="kicker">VICTORY</div>
-      <h2 id="absorb-title">選一個特徵吸收</h2>
-      <div id="absorb-cards"></div>
-      <p class="hint" id="absorb-hint"></p>
-    </section>
-
-    <!-- 落敗 -->
+    <!-- 結算 -->
     <section id="screen-result" class="screen hidden">
       <div class="result-card">
-        <div class="kicker">DEFEATED</div>
-        <h1 id="result-text">落敗</h1>
+        <div class="kicker">RUN OVER</div>
+        <h1 id="result-text">存活 0:00</h1>
         <p class="result-sub" id="result-sub"></p>
         <div class="row">
-          <button class="cta" id="btn-to-hub">回到巢穴</button>
+          <button class="cta" id="btn-again">再出發</button>
+          <button class="ghost big" id="btn-to-hub">回巢穴</button>
         </div>
       </div>
     </section>

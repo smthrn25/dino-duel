@@ -11,8 +11,9 @@ const PAIR_RANGE = 16;  // 對手在這個距離內，焦點往中間偏
 const PAIR_BLEND = 0.4;
 
 export class CameraRig {
-  constructor(camera) {
+  constructor(camera, { height = HEIGHT, back = BACK, lookAhead = LOOK_AHEAD } = {}) {
     this.camera = camera;
+    this.height = height; this.back = back; this.lookAhead = lookAhead;
     this.focus = new THREE.Vector3();
     this.ready = false;
     this.v = new THREE.Vector3();
@@ -27,8 +28,8 @@ export class CameraRig {
     this.focus.z += (tz - this.focus.z) * lerp;
     this.ready = true;
     const c = this.camera;
-    c.position.set(this.focus.x, HEIGHT, this.focus.z + BACK);
-    c.lookAt(this.focus.x, 1, this.focus.z - LOOK_AHEAD);
+    c.position.set(this.focus.x, this.height, this.focus.z + this.back);
+    c.lookAt(this.focus.x, 1, this.focus.z - this.lookAhead);
   }
 
   // 搖桿以畫面為準：鏡頭不轉，所以畫面上 = 世界 -z、畫面右 = 世界 +x

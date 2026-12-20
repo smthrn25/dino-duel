@@ -55,6 +55,36 @@ export class Effects {
     }
   }
 
+  // 扇形閃光（巨顎咬）
+  cone(x, z, dir, range, color = 0xffd36b) {
+    const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.7, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false });
+    mat.userData.outlineParameters = { visible: false };
+    const fan = new THREE.Mesh(new THREE.CircleGeometry(range, 20, -0.95, 1.9), mat);
+    fan.rotation.x = -Math.PI / 2;
+    fan.rotation.z = dir;
+    fan.position.set(x, 0.12, z);
+    this.spawn(fan, new THREE.Vector3(), 0.22, { fade: true, ownGeo: true, grow: 0.2 });
+  }
+
+  // 大王大招預告：地上的紅色區域（ring＝圓、rect＝直線），duration 秒後消失
+  telegraph(kind, x, z, dir, size, duration) {
+    const mat = new THREE.MeshBasicMaterial({ color: 0xff3d6e, transparent: true, opacity: 0.35, side: THREE.DoubleSide, depthWrite: false });
+    mat.userData.outlineParameters = { visible: false };
+    let mesh;
+    if (kind === 'ring') {
+      mesh = new THREE.Mesh(new THREE.CircleGeometry(size, 40), mat);
+      mesh.rotation.x = -Math.PI / 2;
+    } else {
+      const g = new THREE.PlaneGeometry(size, 2.6);
+      g.translate(size / 2, 0, 0);
+      mesh = new THREE.Mesh(g, mat);
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.rotation.z = dir;
+    }
+    mesh.position.set(x, 0.08, z);
+    this.spawn(mesh, new THREE.Vector3(), duration, { pulse: true, ownGeo: true, fadeMat: true });
+  }
+
   flash(model, duration = 0.14) { this.flashes.push({ model, t: duration, d: duration }); }
 
   // 腳下光圈：玩家金色、對手桃紅
@@ -68,6 +98,8 @@ export class Effects {
     return halo;
   }
 
+  clearAll() { for (const m of this.items) this.scene.remove(m); this.items = []; }
+
   update(dt) {
     this.items = this.items.filter((m) => {
       const u = m.userData;
@@ -77,9 +109,10 @@ export class Effects {
       if (u.spin) { m.rotation.x += dt * u.spin; m.rotation.y += dt * u.spin * 0.7; }
       const k = Math.max(0, u.life / u.max);
       if (u.grow) m.scale.setScalar(1 + (1 - k) * u.grow);
-      else m.scale.setScalar(Math.max(0.01, k * 1.4));
+      else if (!u.pulse) m.scale.setScalar(Math.max(0.01, k * 1.4));
       if (u.fade) m.material.opacity = k * 0.9;
-      if (u.life <= 0) { this.scene.remove(m); if (u.fade) m.material.dispose(); if (u.ownGeo) m.geometry.dispose(); return false; }
+      if (u.pulse) m.material.opacity = 0.25 + 0.25 * Math.abs(Math.sin(u.life * 14));
+      if (u.life <= 0) { this.scene.remove(m); if (u.fade || u.fadeMat) m.material.dispose(); if (u.ownGeo) m.geometry.dispose(); return false; }
       return true;
     });
     this.flashes = this.flashes.filter((f) => {
