@@ -120,3 +120,142 @@ export class Gems {
 
   clear() { this.mesh.count = 0; }
 }
+
+// ---- 第二批：友軍小迅猛龍、尖刺、地裂、碎塊（全部 InstancedMesh，繪製次數低）----
+function instanced(scene, geo, mat, cap, shadow = false) {
+  mat.userData.outlineParameters = { visible: false };
+  const m = new THREE.InstancedMesh(geo, mat, cap);
+  m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  m.frustumCulled = false;
+  m.castShadow = shadow;
+  m.count = 0;
+  scene.add(m);
+  return m;
+}
+
+const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _v = new THREE.Vector3(), _s = new THREE.Vector3(), _e = new THREE.Euler(), _up = new THREE.Vector3(0, 1, 0);
+
+export class Allies {
+  constructor(scene) {
+    this.mesh = instanced(scene, buildGeometry('raptorling', 0xffc04a), new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, emissive: 0x332200 }), 12, true);
+  }
+  update(minions, t) {
+    minions.forEach((m, i) => {
+      const hop = m.moving ? Math.abs(Math.sin(t * 16 + i)) * 0.18 : 0;
+      const sc = (m.big ? 1.25 : 0.95) * (m.biteT > 0 ? 1.15 : 1);
+      _v.set(m.x, hop, m.z); _q.setFromAxisAngle(_up, -m.facing); _s.set(sc, sc, sc);
+      this.mesh.setMatrixAt(i, _m.compose(_v, _q, _s));
+    });
+    this.mesh.count = minions.length;
+    this.mesh.instanceMatrix.needsUpdate = true;
+  }
+  clear() { this.mesh.count = 0; }
+}
+
+export class Spikes {
+  constructor(scene) {
+    const g = new THREE.ConeGeometry(0.12, 0.7, 4); g.rotateZ(-Math.PI / 2);
+    this.mesh = instanced(scene, g, new THREE.MeshBasicMaterial({ color: 0xfff1c4 }), 160);
+  }
+  update(projectiles) {
+    const n = Math.min(projectiles.length, 160);
+    for (let i = 0; i < n; i++) {
+      const p = projectiles[i];
+      _v.set(p.x, 0.8, p.z); _q.setFromEuler(_e.set(0, -p.dir, 0)); _s.set(1, 1, 1);
+      this.mesh.setMatrixAt(i, _m.compose(_v, _q, _s));
+    }
+    this.mesh.count = n;
+    this.mesh.instanceMatrix.needsUpdate = true;
+  }
+  clear() { this.mesh.count = 0; }
+}
+
+// 地裂：鋸齒狀發光裂縫
+export class Cracks {
+  constructor(scene) {
+    const pts = [];
+    for (let i = 0; i < 12; i++) { const a = (i / 12) * Math.PI * 2, r = i % 2 ? 0.45 : 1; pts.push(new THREE.Vector2(Math.cos(a) * r, Math.sin(a) * r)); }
+    const g = new THREE.ShapeGeometry(new THREE.Shape(pts)); g.rotateX(-Math.PI / 2);
+    this.mesh = instanced(scene, g, new THREE.MeshBasicMaterial({ color: 0xff6a2a, transparent: true, opacity: 0.75, blending: THREE.AdditiveBlending, depthWrite: false }), 48);
+  }
+  update(traps, t) {
+    traps.forEach((tr, i) => {
+      const k = Math.min(1, tr.life / 0.5, (tr.max - tr.life) / 0.15);
+      _v.set(tr.x, 0.07, tr.z); _q.setFromEuler(_e.set(0, i * 1.3 + Math.sin(t * 3 + i) * 0.1, 0));
+      const sc = tr.r * k * (1 + Math.sin(t * 8 + i) * 0.05);
+      _s.set(sc, 1, sc);
+      this.mesh.setMatrixAt(i, _m.compose(_v, _q, _s));
+    });
+    this.mesh.count = traps.length;
+    this.mesh.instanceMatrix.needsUpdate = true;
+  }
+  clear() { this.mesh.count = 0; }
+}
+
+// 碎塊：怪被打死時噴飛（重擊噴更遠）
+export class Gibs {
+  constructor(scene, cap = 360) {
+    this.cap = cap;
+    this.mesh = instanced(scene, new THREE.BoxGeometry(0.22, 0.22, 0.22), new THREE.MeshStandardMaterial({ flatShading: true }), cap, false);
+    this.list = [];
+    this.c = new THREE.Color();
+  }
+  spawn(x, z, color, dir, heavy) {
+    const n = heavy ? 9 : 5, power = heavy ? 11 : 5;
+    for (let i = 0; i < n; i++) {
+      if (this.list.length >= this.cap) this.list.shift();
+      const a = dir + (Math.random() - 0.5) * (heavy ? 1.2 : 3);
+      const sp = power * (0.5 + Math.random());
+      this.list.push({ x, y: 0.6, z, vx: Math.cos(a) * sp, vy: 3 + Math.random() * (heavy ? 9 : 5), vz: Math.sin(a) * sp, life: 0.6 + Math.random() * 0.4, rx: Math.random() * 6, ry: Math.random() * 6, color, s: 0.6 + Math.random() * 0.8 });
+    }
+  }
+  update(dt) {
+    this.list = this.list.filter((g) => {
+      g.life -= dt; g.vy -= 26 * dt;
+      g.x += g.vx * dt; g.y += g.vy * dt; g.z += g.vz * dt;
+      if (g.y < 0.1) { g.y = 0.1; g.vy *= -0.3; g.vx *= 0.6; g.vz *= 0.6; }
+      g.rx += dt * 9; g.ry += dt * 7;
+      return g.life > 0;
+    });
+    this.list.forEach((g, i) => {
+      _v.set(g.x, g.y, g.z); _q.setFromEuler(_e.set(g.rx, g.ry, 0));
+      const sc = g.s * Math.min(1, g.life * 3); _s.set(sc, sc, sc);
+      this.mesh.setMatrixAt(i, _m.compose(_v, _q, _s));
+      this.mesh.setColorAt(i, this.c.setHex(g.color));
+    });
+    this.mesh.count = this.list.length;
+    this.mesh.instanceMatrix.needsUpdate = true;
+    if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
+  }
+  clear() { this.list = []; this.mesh.count = 0; }
+}
+
+// 利爪旋風：繞著玩家轉的一圈爪刃
+export class ClawRing {
+  constructor(scene) {
+    const parts = [];
+    for (let i = 0; i < 8; i++) {
+      const g = new THREE.ConeGeometry(0.1, 0.7, 4); g.rotateX(Math.PI / 2); g.rotateY((i / 8) * Math.PI * 2);
+      const a = (i / 8) * Math.PI * 2; g.translate(Math.cos(a), 0, Math.sin(a));
+      parts.push(g.toNonIndexed());
+    }
+    const mat = new THREE.MeshBasicMaterial({ color: 0xbfe6ff, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false });
+    mat.userData.outlineParameters = { visible: false };
+    this.mesh = new THREE.Mesh(mergeGeometries(parts), mat);
+    const ringMat = mat.clone(); ringMat.opacity = 0.25; ringMat.userData.outlineParameters = { visible: false };
+    this.ring = new THREE.Mesh(new THREE.RingGeometry(0.92, 1, 48).rotateX(-Math.PI / 2), ringMat);
+    this.mesh.visible = this.ring.visible = false;
+    scene.add(this.mesh, this.ring);
+  }
+  update(aura, p, t) {
+    const on = !!aura;
+    this.mesh.visible = this.ring.visible = on;
+    if (!on) return;
+    this.mesh.position.set(p.x, 0.7, p.z);
+    this.mesh.rotation.y = -t * (aura.id === 'galeClaw' ? 9 : 6);
+    this.mesh.scale.setScalar(aura.area);
+    this.ring.position.set(p.x, 0.06, p.z);
+    this.ring.scale.setScalar(aura.area);
+  }
+  hide() { this.mesh.visible = this.ring.visible = false; }
+}

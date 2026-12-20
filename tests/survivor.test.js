@@ -106,3 +106,101 @@ test('同一個種子、同樣輸入 → 同樣結果', () => {
   const play = () => { const r = createRun({ traits: { thickTail: 1 } }, 42); for (let i = 0; i < 1800; i++) { if (r.paused) { if (r.paused.type === 'levelup') chooseCard(r, r.paused.cards[0].id); else claimBossTrait(r, r.paused.options[0].id); } stepRun(r, { mx: Math.sin(i / 50), mz: Math.cos(i / 70) }, DT); } return [r.kills, r.player.level, Math.round(r.player.hp)]; };
   assert.deepEqual(play(), play());
 });
+
+// ---- 第二批：新攻擊、組合進化、大王招式 ----
+import { hasTrait, refreshFusions } from '../src/game/survivor.js';
+import { FUSION_WEAPONS } from '../src/data/survivor.js';
+
+const runWith = (traits) => { const r = createRun({ traits }, 5); noSpawn(r); return r; };
+
+test('背甲尖刺：射出投射物打中遠處的怪', () => {
+  const r = runWith({ dorsalSpikes: 1 });
+  r.weapons.bite.cd = 1e9; // 只看尖刺
+  const e = addEnemy(r, 6, 0, 5);
+  for (let i = 0; i < 120 && !e.dead; i++) stepRun(r, still, DT);
+  assert.ok(e.dead, '尖刺應該打死 6 公尺外的怪');
+});
+
+test('尾錘：留下裂縫，持續傷害踩上去的怪', () => {
+  const r = runWith({ clubTail: 1 });
+  r.weapons.bite.cd = 1e9;
+  addEnemy(r, 4, 0, 9999);
+  for (let i = 0; i < 150; i++) stepRun(r, still, DT);
+  assert.ok(r.traps.length > 0);
+});
+
+test('群獵：召喚小迅猛龍，會去咬怪', () => {
+  const r = runWith({ packHunt: 2 });
+  r.weapons.bite.cd = 1e9;
+  stepRun(r, still, DT);
+  assert.equal(r.minions.length, 3); // 基本 2 隻＋等級 2 多 1 隻
+  const e = addEnemy(r, 5, 0, 40);
+  for (let i = 0; i < 240 && !e.dead; i++) stepRun(r, still, DT);
+  assert.ok(e.dead);
+});
+
+test('鐮刀爪：身邊範圍持續傷害', () => {
+  const r = runWith({ sickleClaw: 1 });
+  r.weapons.bite.cd = 1e9;
+  const e = addEnemy(r, 1.5, 0, 9999);
+  for (let i = 0; i < 60; i++) stepRun(r, still, DT);
+  assert.ok(e.hp < 9999);
+  assert.ok(r.aura);
+});
+
+test('骨甲：被碰到時反彈傷害；迅捷縮短冷卻', () => {
+  const r = runWith({ boneArmor: 1, swift: 1 });
+  assert.ok(r.player.thorns > 0 && r.player.haste > 0);
+  const e = addEnemy(r, 0.8, 0, 9999); e.dmg = 10; e.hitCd = 0;
+  r.weapons.bite.cd = 1e9;
+  stepRun(r, still, DT);
+  assert.ok(e.hp < 9999, '攻擊者應該被反傷');
+});
+
+test('組合進化：兩個特徵都有就合成，並取代原本的攻擊', () => {
+  const r = runWith({ trexJaw: 1 });
+  assert.equal(r.fusions.fearMaw, undefined);
+  r.traits.roarThroat = 1; r.weapons.roar = { lvl: 1, cd: 1 };
+  refreshFusions(r);
+  assert.ok(r.fusions.fearMaw);
+  assert.ok(r.suppressed.has('bigBite'));
+  assert.ok(r.events.some((e) => e.type === 'fusion'));
+});
+
+test('這局暫時拿到的攻擊也算進組合進化', () => {
+  const r = runWith({ thickTail: 1 });
+  r.paused = { type: 'levelup', cards: [{ id: 'new:tailClub', kind: 'new', weapon: 'tailClub' }] };
+  chooseCard(r, 'new:tailClub');
+  assert.ok(hasTrait(r, 'clubTail'));
+  assert.ok(r.fusions.meteorClub);
+});
+
+test('每種組合進化的武器資料都有效', () => {
+  for (const [id, w] of Object.entries(FUSION_WEAPONS)) {
+    const s = weaponStats(id, 2);
+    assert.ok(s.dmg > 0 && s.cd > 0, id);
+  }
+});
+
+test('甲龍大王：震地波會往外擴散傷到玩家', () => {
+  const r = createRun({ traits: {} }, 1);
+  r.spawnAcc = -1e9; r.bossCount = 2; r.time = BOSSES.first; r.nextBossAt = r.time;
+  stepRun(r, still, DT);
+  assert.equal(r.boss.name, '甲龍');
+  Object.assign(r.boss, { x: 4, z: 0, atkCd: 0 });
+  const hp0 = r.player.hp;
+  for (let i = 0; i < 180; i++) stepRun(r, still, DT);
+  assert.ok(r.events !== undefined);
+  assert.ok(r.player.hp < hp0);
+});
+
+test('迅猛龍大王：會叫出小怪群', () => {
+  const r = createRun({ traits: {} }, 1);
+  r.spawnAcc = -1e9; r.bossCount = 3; r.time = BOSSES.first; r.nextBossAt = r.time;
+  stepRun(r, still, DT);
+  assert.equal(r.boss.name, '迅猛龍');
+  Object.assign(r.boss, { x: 6, z: 0, atkCd: 0 });
+  const n0 = r.enemies.length;
+  for (let i = 0; i < 90; i++) stepRun(r, still, DT);
+  assert.ok(r.enemies.length >= n0 + 3);
+});

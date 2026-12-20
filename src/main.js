@@ -2,15 +2,15 @@ import * as THREE from 'three';
 import { OutlineEffect } from 'three/addons/effects/OutlineEffect.js';
 import './style.css';
 import { SPECIES } from './data/species.js';
-import { TRAITS } from './data/traits.js';
-import { MAP, BOSSES } from './data/survivor.js';
+import { TRAITS, FUSIONS } from './data/traits.js';
+import { MAP, BOSSES, ENEMIES } from './data/survivor.js';
 import { createRun, stepRun, chooseCard, claimBossTrait } from './game/survivor.js';
 import { newGenome, addTrait, recordRun, creatureSpecies, hybridColors, serialize, deserialize } from './game/evolution.js';
 import { createModel } from './models/index.js';
 import { buildArena, PALETTE } from './render/arena.js';
 import { CameraRig } from './render/cameraRig.js';
 import { Effects } from './render/effects.js';
-import { Swarm, Gems } from './render/swarm.js';
+import { Swarm, Gems, Allies, Spikes, Cracks, Gibs, ClawRing } from './render/swarm.js';
 import { Input } from './ui/input.js';
 import { sfx } from './audio/sfx.js';
 
@@ -35,6 +35,12 @@ const rig = new CameraRig(camera, { height: 19, back: 14, lookAhead: 1.5 }); // 
 const fx = new Effects(scene);
 const swarm = new Swarm(scene, MAP.maxEnemies);
 const gems = new Gems(scene);
+const allies = new Allies(scene);
+const spikes = new Spikes(scene);
+const cracks = new Cracks(scene);
+const gibs = new Gibs(scene);
+const clawRing = new ClawRing(scene);
+let hazardMeshes = new Set(); // 目前畫在場上的震地波
 const input = new Input($('#app'));
 
 function resize() {
@@ -78,6 +84,9 @@ function clearRunModels() {
   if (game.halo) scene.remove(game.halo);
   game.player = game.boss = game.halo = null;
   swarm.clear(); gems.clear(); fx.clearAll();
+  allies.clear(); spikes.clear(); cracks.clear(); gibs.clear(); clawRing.hide();
+  for (const h of hazardMeshes) fx.dropHazard(h);
+  hazardMeshes = new Set();
 }
 
 // ---- 標題 ----
@@ -119,7 +128,9 @@ function enterHub() {
     <div class="moveline"><b>最多擊殺</b>${g.bestKills || 0}</div>
     <div class="moveline"><b>打倒大王</b>${g.bossKills || 0} 隻</div>
     <div class="moveline"><b>出發次數</b>${g.runs || 0}</div>
-    <div class="moveline" style="margin-top:6px"><b>第一隻大王</b>${fmtTime(BOSSES.first)} 出現，之後每 ${fmtTime(BOSSES.interval)} 一隻</div>`;
+    <div class="moveline" style="margin-top:6px"><b>第一隻大王</b>${fmtTime(BOSSES.first)} 出現，之後每 ${fmtTime(BOSSES.interval)} 一隻</div>
+    <div class="tagline" style="margin-top:8px">組合進化（兩個特徵都有就合成）</div>
+    ${Object.values(FUSIONS).map((f) => { const have = f.needs.filter((t) => g.traits[t]).length; return `<div class="moveline"><b>${have === 2 ? '★' : `${have}/2`}</b>${f.name}：${f.needs.map((t) => TRAITS[t].name).join('＋')}</div>`; }).join('')}`;
   show('screen-hub');
 }
 
@@ -130,7 +141,7 @@ function startRun() {
   game.absorbed = [];
   game.player = createModel(creatureSpecies(game.genome));
   scene.add(game.player);
-  game.halo = fx.makeHalo(0xffd36b, 1.3);
+  game.halo = fx.makeHalo(0xffd36b, 1.3 * creatureSpecies(game.genome).scale);
   game.anim = { state: 'idle', t0: 0, dur: 0 };
   game.lastHp = game.run.player.hp;
   rig.ready = false;
@@ -170,6 +181,9 @@ function bossAnim(b) {
   const atk = b.attack;
   if (b.state === 'walk') return ['walk', 0, {}];
   const k = b.state === 'windup' ? (b.stateT / 0.8) * 0.4 : 0.4 + Math.min(1, b.stateT / 0.6) * 0.6;
+  if (atk === 'quake') return ['heavy', k, { sfx: 'swing' }];
+  if (atk === 'packPounce') return [b.state === 'windup' ? 'special' : 'light', k, { sfx: 'bite', step: 2 }];
+  if (atk === 'roarSpin') return b.stateT > 0.5 && b.state === 'attack' ? ['heavy', 0.36 + (b.stateT - 0.5) * 0.7, { sfx: 'swing' }] : ['special', b.state === 'windup' ? k * 0.5 : 0.3, { sfx: 'roar' }];
   if (atk === 'roar') return ['special', b.state === 'windup' ? k * 0.5 : 0.25 + (k - 0.4) * 0.6, { sfx: 'roar' }];
   if (atk === 'charge') return [game.boss.kind === 'trex' ? 'light' : 'heavy', k, { sfx: 'charge', step: 2 }];
   return ['light', k, { sfx: 'bite', step: 2 }];
@@ -207,14 +221,31 @@ function handleEvents(events) {
         else if (ev.weapon === 'bigBite') { fx.cone(ev.x, ev.z, ev.dir, ev.range); play('bite', { volume: 0.8, rate: 0.8 }); setAnim('light', 0.4, 'bite'); }
         else if (ev.weapon === 'tailSweep') { fx.shockwave(ev.x, ev.z, 0xffd36b, ev.area - 1); play('swing', { volume: 0.8 }); setAnim('heavy', 0.7, 'swing'); }
         else if (ev.weapon === 'roar') { fx.shockwave(ev.x, ev.z, 0xff3d6e, ev.area - 1); fx.shockwave(ev.x, ev.z, 0xffffff, ev.area * 0.6); play('roar', { volume: 0.9 }); setAnim('special', 0.9, 'roar'); game.shake = Math.max(game.shake, 0.2); }
+        else if (ev.weapon === 'fearMaw') { fx.cone(ev.x, ev.z, ev.dir, ev.range, 0xff3d6e); fx.cone(ev.x, ev.z, ev.dir, ev.range * 0.7, 0xffd36b); play('roar', { volume: 0.7, rate: 1.3 }); setAnim('light', 0.45, 'bite'); game.shake = Math.max(game.shake, 0.15); }
+        else if (ev.weapon === 'meteorClub') { fx.shockwave(ev.x, ev.z, 0xff8a3d, ev.area - 1); fx.shockwave(ev.x, ev.z, 0xffd36b, ev.area * 0.6); fx.dust(ev.x, ev.z, 12); play('hitHeavy', { volume: 1 }); setAnim('heavy', 0.7, 'swing'); game.shake = Math.max(game.shake, 0.4); }
+        else if (ev.weapon === 'tailClub') { fx.shockwave(ev.x, ev.z, 0xff8a3d, ev.area); fx.dust(ev.x, ev.z, 8); play('hitHeavy', { volume: 0.8, rate: 0.9 }); setAnim('heavy', 0.6, 'swing'); game.shake = Math.max(game.shake, 0.2); }
+        else if (ev.weapon === 'spikes') play('dodge', { volume: 0.35, rate: 1.4 }, 0.15);
         else { fx.dust(ev.x, ev.z, 6); play('charge', { volume: 0.8 }); setAnim('heavy', 0.45, 'charge'); }
         break;
+      case 'levelup': fx.pillar(game.run.player.x, game.run.player.z); play('start', { volume: 0.7, rate: 1.2 }); break;
+      case 'fusion':
+        banner(`進化！${ev.name}`); setTimeout(() => banner(''), 1800);
+        fx.pillar(game.run.player.x, game.run.player.z, 0xffd36b, 14); fx.shockwave(game.run.player.x, game.run.player.z, 0xffd36b, 10);
+        play('win', { volume: 1 }); game.shake = 0.4;
+        break;
+      case 'bossSpin': fx.shockwave(ev.x, ev.z, 0xff3d6e, 5); play('swing', { volume: 1, rate: 0.7 }); break;
+      case 'bossQuake': fx.dust(ev.x, ev.z, 14); play('hitHeavy', { volume: 1.2, rate: 0.6 }); game.shake = 0.6; break;
+      case 'bossSummon': fx.dust(ev.x, ev.z, 10); play('roar', { volume: 1, rate: 1.4 }); break;
       case 'dashEnd': fx.dust(ev.x, ev.z, 5); break;
       case 'hit':
         if (ev.boss) { fx.burst(ev.x, 2.2, ev.z, ev.dmg >= 20, undefined, 0.7); floater(ev.x, 4, ev.z, `-${ev.dmg}`, ev.dmg >= 20 ? 'heavy' : ''); play('hit', { volume: 0.7 }, 0.08); }
         else if (ev.dmg >= 20) floater(ev.x, 1.8, ev.z, `-${ev.dmg}`);
         break;
-      case 'kill': fx.burst(ev.x, 0.6, ev.z, false, undefined, 0.3); play('hit', { volume: 0.35, rate: 1.3 }, 0.05); break;
+      case 'kill':
+        gibs.spawn(ev.x, ev.z, ENEMIES[ev.kind]?.color ?? 0x888888, ev.dir ?? 0, ev.heavy);
+        if (ev.heavy) fx.burst(ev.x, 0.6, ev.z, false, undefined, 0.4);
+        play('hit', { volume: 0.35, rate: 1.3 }, 0.05);
+        break;
       case 'gem': play('ui', { volume: 0.25, rate: 1.6 }, 0.05); break;
       case 'hurt':
         game.shake = Math.max(game.shake, ev.boss ? 0.4 : 0.15);
@@ -249,8 +280,9 @@ function openCards() {
     $('#cards-title').textContent = `升到 Lv${game.run.player.level}！選一張（只限這局）`;
     $('#cards-hint').textContent = '';
     for (const c of pz.cards) {
-      const badge = c.kind === 'up' ? '<span class="badge up">強化</span>' : c.kind === 'new' ? '<span class="badge temp">這局限定</span>' : '<span class="badge">能力</span>';
-      addCard(list, `${badge}<div class="n">${c.name}</div><div class="d">${c.desc}</div>`, () => {
+      const badge = c.kind === 'fup' ? '<span class="badge up">進化攻擊強化</span>' : c.kind === 'up' ? '<span class="badge up">強化</span>' : c.kind === 'new' ? '<span class="badge temp">這局限定</span>' : '<span class="badge">能力</span>';
+      const hint = c.fusion ? `<div class="fusion-hint">★ 選了會進化：${c.fusion}</div>` : '';
+      addCard(list, `${badge}<div class="n">${c.name}</div><div class="d">${c.desc}</div>${hint}`, () => {
         chooseCard(game.run, c.id);
         play('ui', { volume: 0.6 });
         afterCards();
@@ -397,8 +429,9 @@ function frame(now) {
   } else if (game.mode === 'hub') {
     const m = game.showcase[0];
     if (m) { m.rotation.y = game.t * 0.5; m.userData.animate('idle', game.t); }
-    camera.position.set(0, 4.2, 9.5);
-    camera.lookAt(0, 1.3, 0);
+    const sc = creatureSpecies(game.genome).scale; // 生物長大了鏡頭就拉遠
+    camera.position.set(0, 4.2 * sc, 9.5 * sc);
+    camera.lookAt(0, 1.3 * sc, 0);
     arena.update(game.t, { x: 0, z: 0 });
   } else if (game.run && game.player) {
     const r = game.run;
@@ -439,6 +472,13 @@ function frame(now) {
     } else if (game.boss && !r.boss) game.boss.model.userData.animate('ko', game.t, 1);
     swarm.update(r.enemies, game.t);
     gems.update(r.gems, game.t);
+    allies.update(r.minions, game.t);
+    spikes.update(r.projectiles);
+    cracks.update(r.traps, game.t);
+    clawRing.update(r.aura, p, game.t);
+    const live = new Set(r.hazards);
+    for (const h of r.hazards) { fx.hazardRing(h); hazardMeshes.add(h); }
+    for (const h of hazardMeshes) if (!live.has(h)) { fx.dropHazard(h); hazardMeshes.delete(h); }
     rig.update(p, null, realDt);
     if (game.shake > 0) { rig.shake(game.shake); game.shake = Math.max(0, game.shake - realDt * 2); }
     arena.update(game.t, rig.focus);
@@ -447,6 +487,7 @@ function frame(now) {
   }
 
   fx.update(dt);
+  gibs.update(dt);
   outline.render(scene, camera);
   requestAnimationFrame(frame);
 }

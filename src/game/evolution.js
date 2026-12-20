@@ -30,7 +30,10 @@ export function recordRun(genome, { time, kills }) {
 }
 
 // 模型用的生物資料（外觀依特徵長出部位）
-export function creatureSpecies(genome, { name = '你的生物', colors = PLAYER_COLORS, scale = 1 } = {}) {
+// 體型隨進化變大：每一級特徵 +5%，最多 1.7 倍（讓「變強」一眼看得出來）
+export const growthScale = (traits) => Math.min(1.7, 1 + 0.05 * Object.values(traits || {}).reduce((a, b) => a + b, 0));
+
+export function creatureSpecies(genome, { name = '你的生物', colors = PLAYER_COLORS, scale = growthScale(genome.traits) } = {}) {
   const traits = genome.traits || {};
   const order = (genome.order || Object.keys(traits)).filter((t) => traits[t] > 0 && TRAITS[t]);
   return { id: 'creature', name, model: 'creature', scale, radius: 1.1 * scale, colors, genome: { traits: { ...traits }, order } };
