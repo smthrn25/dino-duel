@@ -61,41 +61,66 @@
     <!-- 標題 -->
     <section id="screen-title" class="screen">
       <div class="title-block">
-        <div class="kicker">PREHISTORIC ARENA</div>
+        <div class="kicker">EVOLUTION ARENA</div>
         <h1>物種對決</h1>
         <div class="sub">DINO&nbsp;DUEL</div>
       </div>
       <div class="start-block">
-        <button class="cta" id="btn-start">開始</button>
-        <p class="hint">左手拖曳移動　右手出招　連按輕攻擊可連段</p>
+        <div class="row">
+          <button class="cta" id="btn-continue">開始進化</button>
+          <button class="ghost big hidden" id="btn-new">重新開始</button>
+        </div>
+        <p class="hint">打贏對手就能吸收牠的特徵　一路進化下去</p>
       </div>
     </section>
 
-    <!-- 選物種 -->
-    <section id="screen-select" class="screen hidden">
+    <!-- 巢穴：自己的生物＋下一個對手 -->
+    <section id="screen-hub" class="screen hidden">
       <div class="select-top">
-        <button class="ghost" id="btn-back"><svg><use href="#i-back"/></svg>返回</button>
-        <h2>選擇你的恐龍</h2>
+        <button class="ghost" id="btn-hub-back"><svg><use href="#i-back"/></svg>標題</button>
+        <div class="hub-stats" id="hub-stats"></div>
         <button class="icon mute-toggle" aria-label="靜音"><svg><use href="#i-sound"/></svg></button>
       </div>
-      <div id="cards"></div>
+      <div id="hub-panels">
+        <div class="card me" id="hub-me"></div>
+        <div class="card foe" id="hub-foe"></div>
+      </div>
       <div class="select-bottom">
-        <div class="seg" id="difficulty" role="radiogroup" aria-label="難度"></div>
-        <button class="cta" id="btn-fight">開戰</button>
+        <div class="hub-note" id="hub-note"></div>
+        <button class="cta" id="btn-fight">迎戰</button>
       </div>
     </section>
 
-    <!-- 結果 -->
+    <!-- 吸收特徵 -->
+    <section id="screen-absorb" class="screen hidden">
+      <div class="kicker">VICTORY</div>
+      <h2 id="absorb-title">選一個特徵吸收</h2>
+      <div id="absorb-cards"></div>
+      <p class="hint" id="absorb-hint"></p>
+    </section>
+
+    <!-- 落敗 -->
     <section id="screen-result" class="screen hidden">
       <div class="result-card">
-        <div class="kicker" id="result-kicker"></div>
-        <h1 id="result-text"></h1>
+        <div class="kicker">DEFEATED</div>
+        <h1 id="result-text">落敗</h1>
+        <p class="result-sub" id="result-sub"></p>
         <div class="row">
-          <button class="cta" id="btn-again">再來一場</button>
-          <button class="ghost big" id="btn-change">換恐龍</button>
+          <button class="cta" id="btn-to-hub">回到巢穴</button>
         </div>
       </div>
     </section>
+
+    <!-- 確認視窗 -->
+    <div id="confirm" class="hidden">
+      <div class="confirm-box">
+        <p id="confirm-text"></p>
+        <div class="row">
+          <button class="ghost big" id="confirm-no">取消</button>
+          <button class="cta" id="confirm-yes">確定</button>
+        </div>
+      </div>
+    </div>
 
     <div id="rotate"><div>請把手機轉成橫向</div></div>
   </div>

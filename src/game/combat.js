@@ -216,7 +216,7 @@ function updateFighter(world, f, foe, i, inp, dt) {
   // ---- 新動作（可動時）----
   if (canAct(f)) {
     const b = f.buf;
-    if (b.special > 0 && f.energy >= R.energyMax) {
+    if (b.special > 0 && s.special && f.energy >= R.energyMax) {
       b.special = 0;
       f.energy = 0;
       aim(f, foe, stick);

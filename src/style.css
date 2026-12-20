@@ -158,3 +158,40 @@ h2 { margin: 0; font-size: 22px; font-weight: 800; letter-spacing: 4px; text-sha
 
 #rotate { display: none; position: fixed; inset: 0; z-index: 10; background: var(--ink); font-size: 18px; letter-spacing: 3px; color: var(--gold); align-items: center; justify-content: center; }
 @media (orientation: portrait) and (max-width: 900px) { #rotate { display: flex; } }
+
+/* ---- 進化模式 ---- */
+#screen-hub { justify-content: space-between; background: radial-gradient(ellipse at center, transparent 35%, rgba(5,6,15,.7)); }
+.hub-stats { display: flex; gap: 14px; font-size: 13px; font-weight: 800; letter-spacing: 2px; color: var(--muted); }
+.hub-stats b { color: var(--gold); font-size: 18px; margin-left: 4px; }
+#hub-panels { width: 100%; display: flex; justify-content: space-between; flex: 1; min-height: 0; align-items: center; }
+#hub-panels .card { width: min(31vw, 260px); max-height: 100%; overflow: hidden; }
+.card .chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.chip { font-size: 11px; padding: 2px 7px; border-radius: 6px; border: 1px solid var(--gold-dim); color: var(--gold); white-space: nowrap; }
+.chip.foe { border-color: rgba(255,61,110,.6); color: #ff9ab3; }
+.chip i { font-style: normal; color: var(--text); margin-left: 3px; font-size: 10px; }
+.card .moveline { font-size: 11px; color: #ddd8ee; margin-top: 3px; line-height: 1.4; }
+.card .moveline b { color: var(--muted); font-weight: 700; margin-right: 4px; }
+.card.foe { border-color: rgba(255,61,110,.45); }
+.card .tagline { font-size: 11px; color: var(--pink); font-weight: 800; letter-spacing: 2px; }
+.hub-note { font-size: 12px; color: var(--muted); letter-spacing: 1px; max-width: 50%; line-height: 1.4; }
+
+#screen-absorb { background: radial-gradient(ellipse at center, rgba(5,6,15,.45), rgba(5,6,15,.85)); gap: 8px; }
+#screen-absorb h2 { font-size: 20px; text-align: center; }
+#absorb-cards { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; max-width: 100%; }
+.absorb { width: 150px; min-height: 132px; padding: 10px; border-radius: 16px; text-align: left; display: flex; flex-direction: column; gap: 4px;
+  background: var(--glass-strong); border: 1.5px solid var(--gold-dim); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+.absorb:active { transform: scale(.96); border-color: var(--gold); box-shadow: var(--glow-gold); }
+.absorb .badge { align-self: flex-start; font-size: 10px; font-weight: 900; letter-spacing: 2px; padding: 2px 6px; border-radius: 5px; background: var(--pink); color: #fff; }
+.absorb .badge.up { background: var(--gold); color: var(--ink); }
+.absorb .n { font-size: 18px; font-weight: 900; letter-spacing: 1px; }
+.absorb .p { font-size: 11px; color: var(--muted); }
+.absorb .d { font-size: 11.5px; line-height: 1.35; color: #ddd8ee; }
+.result-sub { margin: 0; font-size: 15px; color: #ddd8ee; text-align: center; line-height: 1.5; }
+
+#confirm { position: fixed; inset: 0; z-index: 5; display: flex; align-items: center; justify-content: center; background: rgba(5,6,15,.7); }
+.confirm-box { padding: 20px 24px; border-radius: 18px; background: var(--glass-strong); border: 1.5px solid var(--gold-dim); display: flex; flex-direction: column; gap: 14px; align-items: center; }
+.confirm-box p { margin: 0; font-size: 16px; text-align: center; line-height: 1.5; }
+.toast { position: absolute; top: 22%; left: 50%; transform: translateX(-50%); padding: 8px 18px; border-radius: 14px; background: var(--glass-strong);
+  border: 1.5px solid var(--gold); color: var(--gold); font-weight: 800; letter-spacing: 2px; box-shadow: var(--glow-gold); animation: toast 2.4s ease forwards; pointer-events: none; z-index: 4; }
+@keyframes toast { 0% { opacity: 0; } 10%, 80% { opacity: 1; } 100% { opacity: 0; } }
+.act.special.none { display: none; } /* 還沒吸收必殺技 */
