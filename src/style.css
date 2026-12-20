@@ -258,3 +258,5 @@ h2 { margin: 0; font-size: 22px; font-weight: 800; letter-spacing: 4px; text-sha
 #animal-chips { display: flex; gap: 4px; justify-content: center; flex-wrap: wrap; margin-top: 3px; max-width: 60vw; }
 #animal-chips span { font-size: 10px; padding: 1px 6px; border-radius: 8px; background: rgba(92,255,176,.15); border: 1px solid rgba(92,255,176,.5); color: #bfffe0; }
 #animal-chips i { font-style: normal; color: var(--gold); margin-left: 2px; }
+#banner.small { top: 27%; font-size: 26px; letter-spacing: 3px; white-space: pre-line; line-height: 1.25; }
+@media (max-aspect-ratio: 1/1) { #banner.small { top: 21%; font-size: 30px; } }
