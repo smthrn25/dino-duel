@@ -156,8 +156,7 @@ h2 { margin: 0; font-size: 22px; font-weight: 800; letter-spacing: 4px; text-sha
 .floater.heavy { font-size: 30px; color: var(--gold); }
 @keyframes floatUp { from { opacity: 1; margin-top: 0; } to { opacity: 0; margin-top: -60px; } }
 
-#rotate { display: none; position: fixed; inset: 0; z-index: 10; background: var(--ink); font-size: 18px; letter-spacing: 3px; color: var(--gold); align-items: center; justify-content: center; }
-@media (orientation: portrait) and (max-width: 900px) { #rotate { display: flex; } }
+
 
 /* ---- 進化模式 ---- */
 #screen-hub { justify-content: space-between; background: radial-gradient(ellipse at center, transparent 35%, rgba(5,6,15,.7)); }
@@ -223,3 +222,31 @@ h2 { margin: 0; font-size: 22px; font-weight: 800; letter-spacing: 4px; text-sha
 .fusion-hint { margin-top: 4px; font-size: 11px; font-weight: 800; color: var(--gold); text-shadow: 0 0 6px rgba(255,211,107,.6); }
 /* 巢穴卡片內容多：可以上下滑 */
 #hub-panels .card { overflow-y: auto; -webkit-overflow-scrolling: touch; touch-action: pan-y; max-height: calc(100vh - 170px); }
+
+/* ---- 直向（手機直拿）版面 ---- */
+@media (max-aspect-ratio: 1/1) {
+  h1 { font-size: clamp(40px, 14vw, 72px); letter-spacing: 6px; }
+  #screen-title { padding-top: max(40px, env(safe-area-inset-top)); padding-bottom: max(40px, env(safe-area-inset-bottom)); }
+  .row { flex-direction: column; align-items: stretch; gap: 12px; }
+  .cta, .ghost.big { min-width: 0; }
+  /* 巢穴：卡片上下排、模型在中間露出來 */
+  #screen-hub { justify-content: flex-start; gap: 8px; }
+  #hub-panels { flex-direction: column; justify-content: space-between; align-items: stretch; gap: 8px; }
+  #hub-panels .card { width: 100%; max-height: 27vh; }
+  #hub-panels .card.foe { margin-top: auto; }
+  .select-bottom { flex-direction: column; align-items: stretch; gap: 8px; }
+  .hub-note { max-width: none; font-size: 11px; }
+  /* 選卡：兩欄 */
+  #card-list { gap: 8px; }
+  .absorb { width: calc(50vw - 24px); min-height: 120px; }
+  #screen-cards h2 { font-size: 18px; padding: 0 8px; }
+  /* HUD */
+  .plate.left { width: 58%; }
+  .run-stats { top: calc(var(--safe-t) + 64px); }
+  #run-time { font-size: 22px; }
+  #bossbar { width: 86%; top: calc(var(--safe-t) + 120px); }
+  #stick-zone { top: 110px; }
+  #banner { font-size: 48px; top: 30%; }
+  .result-sub { font-size: 14px; }
+}
+.hint { text-align: center; }
