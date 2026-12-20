@@ -93,6 +93,28 @@ export function buildCreature(colors = {}, genome = { traits: {} }) {
     }
   }
 
+  if (lv('dorsalSpikes')) { // 背甲尖刺：背上一排高高的尖刺
+    const k = sz('dorsalSpikes');
+    for (let i = 0; i < 6; i++) {
+      const host = i < 3 ? hips : chest, x = i < 3 ? -0.45 + i * 0.4 : 0.05 + (i - 3) * 0.38;
+      host.add(mesh(new THREE.ConeGeometry(0.1 * k, (0.55 + (i % 2) * 0.15) * k, 4), M.horn, x, 0.62 + 0.2 * k, 0));
+    }
+  }
+  if (lv('boneArmor')) { // 骨甲：側面一排厚骨板
+    const k = sz('boneArmor');
+    for (let i = 0; i < 4; i++) for (const sd of [-1, 1]) {
+      const host = i < 2 ? hips : chest, x = i < 2 ? -0.3 + i * 0.5 : 0.2 + (i - 2) * 0.5;
+      host.add(mesh(new THREE.BoxGeometry(0.42 * k, 0.32 * k, 0.12), M.plate, x, 0.1, sd * 0.58));
+    }
+  }
+  if (lv('packHunt')) { // 群獵：頭頂羽冠
+    const k = sz('packHunt');
+    for (let i = 0; i < 3; i++) skull.add(mesh(new THREE.BoxGeometry(0.12, (0.32 - i * 0.06) * k, 0.06), M.accent, 0.15 - i * 0.14, 0.42 + 0.1 * k, 0).rotateZ(0.4));
+  }
+  if (lv('swift')) { // 迅捷：身上的速度條紋
+    for (let i = 0; i < 3; i++) for (const sd of [-1, 1]) chest.add(mesh(new THREE.BoxGeometry(0.5, 0.05, 0.02), M.accent, 0.3 + i * 0.12, 0.25 - i * 0.12, sd * 0.51).rotateZ(-0.3));
+  }
+
   // 尾巴（粗尾：更粗更長，尾端有骨刺）
   const tailThick = lv('thickTail') ? 1.2 * sz('thickTail') : 1;
   let parent = hips; let px = -0.65; let size = 0.72 * tailThick;
@@ -109,6 +131,12 @@ export function buildCreature(colors = {}, genome = { traits: {} }) {
     parts.tail.push(seg);
     parent = seg; px = -len; size *= 0.72;
   }
+  if (lv('clubTail')) { // 尾錘
+    const k = sz('clubTail');
+    const club = pivot(px, 0, 0); parent.add(club);
+    club.add(mesh(new THREE.DodecahedronGeometry(0.32 * k, 0), M.plate, -0.15, 0, 0));
+    for (const sd of [-1, 1]) club.add(mesh(new THREE.DodecahedronGeometry(0.2 * k, 0), M.plate, -0.15, 0, sd * 0.22 * k));
+  }
 
   // 四條腿
   parts.legs = [];
@@ -120,6 +148,7 @@ export function buildCreature(colors = {}, genome = { traits: {} }) {
     const foot = pivot(0, -lower, 0); knee.add(foot);
     foot.add(mesh(new THREE.BoxGeometry(0.42 * w, 0.12, 0.38 * w), M.skin, 0.08, -0.06, 0));
     for (const t of [-1, 0, 1]) foot.add(mesh(new THREE.ConeGeometry(0.04, 0.12, 4), M.claw, 0.32, -0.06, t * 0.12).rotateZ(-Math.PI / 2));
+    if (lv('sickleClaw')) { const c = mesh(new THREE.ConeGeometry(0.07, 0.4 * sz('sickleClaw'), 4), M.claw, 0.15, 0.12, 0); c.rotation.z = -0.5; foot.add(c); }
     parts.legs.push({ top, knee, foot, side: Math.sign(z), front });
   };
   for (const s of [-1, 1]) {

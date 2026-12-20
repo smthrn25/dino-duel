@@ -85,6 +85,31 @@ export class Effects {
     this.spawn(mesh, new THREE.Vector3(), duration, { pulse: true, ownGeo: true, fadeMat: true });
   }
 
+  // 升級／進化光柱
+  pillar(x, z, color = 0x5cffb0, h = 9) {
+    const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+    mat.userData.outlineParameters = { visible: false };
+    const g = new THREE.CylinderGeometry(1.1, 1.4, h, 16, 1, true); g.translate(0, h / 2, 0);
+    const m = new THREE.Mesh(g, mat);
+    m.position.set(x, 0, z);
+    this.spawn(m, new THREE.Vector3(), 0.7, { fade: true, ownGeo: true, grow: 0.6 });
+  }
+
+  // 大王震地波：跟著邏輯層的 hazard 一起擴散的圓圈
+  hazardRing(h) {
+    if (!h.mesh) {
+      const mat = new THREE.MeshBasicMaterial({ color: 0xff3d6e, transparent: true, opacity: 0.8, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false });
+      mat.userData.outlineParameters = { visible: false };
+      h.mesh = new THREE.Mesh(new THREE.RingGeometry(0.85, 1, 48), mat);
+      h.mesh.rotation.x = -Math.PI / 2;
+      this.scene.add(h.mesh);
+    }
+    h.mesh.visible = h.delay <= 0;
+    h.mesh.position.set(h.x, 0.1, h.z);
+    h.mesh.scale.setScalar(Math.max(0.01, h.r));
+  }
+  dropHazard(h) { if (h.mesh) { this.scene.remove(h.mesh); h.mesh.geometry.dispose(); h.mesh.material.dispose(); h.mesh = null; } }
+
   flash(model, duration = 0.14) { this.flashes.push({ model, t: duration, d: duration }); }
 
   // 腳下光圈：玩家金色、對手桃紅
