@@ -16,6 +16,7 @@ import { sfx } from './audio/sfx.js';
 
 const $ = (s) => document.querySelector(s);
 const DT = 1 / 60;
+const CLOSEUP_TIME = 1.3; // 拿到動物小特徵時鏡頭特寫幾秒
 const SAVE_KEY = 'dino-duel-evolution';
 const PART_LABEL = { jaw: '部位：嘴', tail: '部位：尾巴', throat: '部位：喉嚨', legs: '部位：後腿', horns: '部位：頭角', frill: '部位：頸盾', hide: '部位：皮膚', hump: '部位：肩背' };
 
@@ -52,8 +53,8 @@ function resize() {
   portrait = w / h < 1;
   camera.fov = portrait ? 66 : w / h < 1.5 ? 58 : 48;
   camera.updateProjectionMatrix();
-  rig.height = portrait ? 25 : 19;
-  rig.back = portrait ? 11 : 14;
+  rig.baseH = rig.height = portrait ? 25 : 19;
+  rig.baseB = rig.back = portrait ? 11 : 14;
   rig.lookAhead = portrait ? 0.5 : 1.5;
 }
 window.addEventListener('resize', resize);
@@ -148,6 +149,7 @@ function startRun() {
   clearShowcase(); clearRunModels();
   game.run = createRun(game.genome, (Math.random() * 2 ** 32) >>> 0);
   game.absorbed = [];
+  game.closeup = null;
   game.player = createModel(creatureSpecies(game.genome));
   scene.add(game.player);
   game.halo = fx.makeHalo(0xffd36b, 1.3 * creatureSpecies(game.genome).scale);
@@ -261,11 +263,12 @@ function handleEvents(events) {
         break;
       case 'animalTrait': { // 拿到／升級動物小特徵：長出部位
         const a = ANIMALS[ev.kind];
-        banner(`${a.name}的${a.trait} Lv${ev.level}：${a.desc}${ev.level > 1 ? ` ×${ev.level}` : ''}`); setTimeout(() => banner(''), 1800);
-        fx.pillar(game.run.player.x, game.run.player.z, 0x5cffb0, 10);
+        banner(`${a.trait} Lv${ev.level}\n${a.desc}${ev.level > 1 ? ` ×${ev.level}` : ''}`, true); setTimeout(() => banner(''), 1800);
+        fx.shockwave(game.run.player.x, game.run.player.z, 0x5cffb0, 5);
         play('start', { volume: 0.8, rate: 1.4 });
         rebuildPlayer();
         updateAnimalChips();
+        game.closeup = { t: 0, kind: ev.kind }; game.slowmo = Math.max(game.slowmo, 1.0); // 鏡頭拉近特寫、部位發光
         break;
       }
       case 'herdAngry': play('roar', { volume: 0.6, rate: 1.6 }, 0.5); fx.dust(ev.x, ev.z, 6); break;
@@ -356,10 +359,11 @@ function toast(text) {
   setTimeout(() => el.remove(), 2500);
 }
 
-function banner(text) {
+function banner(text, small = false) {
   const b = $('#banner');
   if (b.textContent !== text) { b.classList.remove('show'); void b.offsetWidth; }
   b.textContent = text;
+  b.classList.toggle('small', small); // 小字、放上方：不擋住特寫中的生物
   b.classList.toggle('show', !!text);
 }
 
@@ -404,12 +408,24 @@ function updateHud(instant = false) {
 
 // 地上獸群：還在吃草、而且在畫面外的群，畫面邊緣顯示綠色小箭頭
 const herdArrows = [];
+const herdTop = () => (portrait ? 150 : 100); // 上方留給血條、計時器
+// 鏡頭不轉：世界 +x＝畫面右、世界 +z＝畫面下，所以直接用世界方向算箭頭（南方在鏡頭背後也不會反）
+function herdArrow(h, p) {
+  v3.set(h.x, 1, h.z).project(camera);
+  if (v3.z < 1 && Math.abs(v3.x) < 0.92 && Math.abs(v3.y) < 0.88) return null; // 在畫面內
+  const W = window.innerWidth, H = window.innerHeight, m = 30;
+  const ang = Math.atan2(h.z - p.z, h.x - p.x);
+  const cx = W / 2, cy = (herdTop() + H - m) / 2, hw = W / 2 - m, hh = (H - m - herdTop()) / 2; // 上方留給血條、計時器
+  const k = Math.min(hw / Math.abs(Math.cos(ang) || 1e-6), hh / Math.abs(Math.sin(ang) || 1e-6));
+  return { x: cx + Math.cos(ang) * k, y: cy + Math.sin(ang) * k, angle: ang };
+}
+
 function updateHerdArrows() {
   const herds = game.mode === 'run' && game.run ? game.run.herds.filter((h) => !h.angry) : [];
   herds.forEach((h, i) => {
     if (!herdArrows[i]) { const el = document.createElement('div'); el.className = 'herd-arrow'; el.innerHTML = '<div class="tri"></div><span></span>'; $('#hud').appendChild(el); herdArrows[i] = el; }
     const el = herdArrows[i];
-    const a = rig.offscreenArrow(h, window.innerWidth, window.innerHeight, 30);
+    const a = herdArrow(h, game.run.player);
     el.style.display = a ? 'block' : 'none';
     if (a) { el.style.transform = `translate(${a.x}px, ${a.y}px)`; el.firstChild.style.transform = `rotate(${a.angle}rad)`; el.lastChild.textContent = ANIMALS[h.kind].name; }
   });
@@ -521,6 +537,19 @@ function frame(now) {
     const live = new Set(r.hazards);
     for (const h of r.hazards) { fx.hazardRing(h); hazardMeshes.add(h); }
     for (const h of hazardMeshes) if (!live.has(h)) { fx.dropHazard(h); hazardMeshes.delete(h); }
+    // 拿到動物小特徵：鏡頭拉近約 1.3 秒，新部位發光
+    const cu = game.closeup;
+    let zoom = 0;
+    if (cu) {
+      cu.t += realDt;
+      const T = CLOSEUP_TIME, u = cu.t / T;
+      zoom = Math.max(0, Math.min(1, u / 0.2, (1 - u) / 0.3));
+      const glow = u < 1 ? 0.35 + 0.35 * Math.sin(cu.t * 14) : 0;
+      for (const mat of game.player.userData.materials) if (mat.userData.animal === cu.kind) mat.emissive?.setHex(0xffffff).multiplyScalar(glow);
+      if (u >= 1) game.closeup = null;
+    }
+    rig.height = (rig.baseH ?? rig.height) * (1 - 0.6 * zoom);
+    rig.back = (rig.baseB ?? rig.back) * (1 - 0.55 * zoom);
     rig.update(p, null, realDt);
     if (game.shake > 0) { rig.shake(game.shake); game.shake = Math.max(0, game.shake - realDt * 2); }
     arena.update(game.t, rig.focus);
