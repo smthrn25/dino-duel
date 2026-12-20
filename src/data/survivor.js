@@ -97,3 +97,26 @@ export const STAT_CARDS = [
   { id: 'magnet', name: '嗅覺',     desc: '基因吸取範圍 +35%' },
   { id: 'might',  name: '兇猛',     desc: '所有攻擊傷害 +10%' },
 ];
+
+// ---- 地上獸群（開發者選定 2026-12-20）----
+// 平常在原地吃草，被打到才整群衝過來；清光後過一陣子在別處出現新的一群
+// 同種打夠數量就拿到這種動物的小特徵（只限這一局），再打夠就升級，最多 3 級
+// bonus：hp 血量%、might 傷害%、leech 每殺一隻回血、armor 減傷、bossDmg 對大王傷害%、thorns 反傷、speed 移速%
+export const ANIMALS = {
+  mammoth:   { name: '長毛象', trait: '長毛', bonus: 'hp',      per: 0.10, desc: '血量 +10%',          hp: 70, speed: 3.0, dmg: 13, radius: 1.15, xp: 4, color: 0x7a4e2e, size: [3, 4] },
+  smilodon:  { name: '劍齒虎', trait: '劍齒', bonus: 'might',   per: 0.08, desc: '傷害 +8%',           hp: 30, speed: 5.6, dmg: 9,  radius: 0.65, xp: 2, color: 0xc98a3e, size: [4, 6] },
+  direwolf:  { name: '恐狼',   trait: '狼鬃', bonus: 'leech',   per: 0.3,  desc: '每殺一隻怪回 0.3 血', hp: 20, speed: 6.2, dmg: 6,  radius: 0.55, xp: 2, color: 0x6d6f78, size: [6, 8] },
+  glyptodon: { name: '雕齒獸', trait: '背殼', bonus: 'armor',   per: 0.05, desc: '受到傷害 -5%',       hp: 80, speed: 2.0, dmg: 10, radius: 0.95, xp: 4, color: 0x9c8a62, size: [3, 4] },
+  crocodile: { name: '鱷魚',   trait: '鱗甲', bonus: 'bossDmg', per: 0.12, desc: '對大王傷害 +12%',    hp: 40, speed: 3.4, dmg: 12, radius: 0.75, xp: 3, color: 0x4f6b3a, size: [4, 6] },
+  porcupine: { name: '豪豬',   trait: '棘刺', bonus: 'thorns',  per: 6,    desc: '被碰到時反彈 6 傷害', hp: 16, speed: 3.6, dmg: 5,  radius: 0.45, xp: 1, color: 0x5a4636, size: [6, 8] },
+  cheetah:   { name: '獵豹',   trait: '斑點', bonus: 'speed',   per: 0.06, desc: '移動速度 +6%',       hp: 18, speed: 7.5, dmg: 6,  radius: 0.55, xp: 2, color: 0xe0b050, size: [3, 5] },
+};
+
+export const HERDS = {
+  count: 3,          // 地圖上同時幾群
+  respawn: 20,       // 一群清光後幾秒再出新的一群
+  minDist: 14,       // 新的一群離玩家至少多遠（畫面外）
+  spread: 3.2,       // 一群吃草時散開的範圍
+  grazeSpeed: 0.9,   // 吃草時走動速度
+  kills: [6, 16, 30], // 同種累積打倒幾隻 → Lv1／Lv2／Lv3
+};

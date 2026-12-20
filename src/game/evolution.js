@@ -36,7 +36,7 @@ export const growthScale = (traits) => Math.min(1.7, 1 + 0.05 * Object.values(tr
 export function creatureSpecies(genome, { name = '你的生物', colors = PLAYER_COLORS, scale = growthScale(genome.traits) } = {}) {
   const traits = genome.traits || {};
   const order = (genome.order || Object.keys(traits)).filter((t) => traits[t] > 0 && TRAITS[t]);
-  return { id: 'creature', name, model: 'creature', scale, radius: 1.1 * scale, colors, genome: { traits: { ...traits }, order } };
+  return { id: 'creature', name, model: 'creature', scale, radius: 1.1 * scale, colors, genome: { traits: { ...traits }, order, animals: { ...(genome.animals || {}) } } };
 }
 
 export function hybridColors(hue) {

@@ -1,6 +1,6 @@
 // 割草進化模式的純邏輯（不碰畫面）。畫面層每幀呼叫 stepRun，只讀 run 的資料來畫
 // 一局：自動攻擊清小怪 → 撿基因升級（只限這局）→ 每隔一段時間出大王 → 打贏從大王特徵選 1 個「永久吸收」→ 死了結算
-import { MAP, PLAYER, WEAPONS, FUSION_WEAPONS, PASSIVES, WEAPON_LEVEL, ENEMIES, WAVES, BOSSES, STAT_CARDS } from '../data/survivor.js';
+import { MAP, PLAYER, WEAPONS, FUSION_WEAPONS, PASSIVES, WEAPON_LEVEL, ENEMIES, WAVES, BOSSES, STAT_CARDS, ANIMALS, HERDS } from '../data/survivor.js';
 import { TRAITS, FUSIONS, SPECIES_TRAITS, HYBRID_NAMES } from '../data/traits.js';
 import { createRng } from './rng.js';
 import { SPECIES } from '../data/species.js';
@@ -30,6 +30,9 @@ export function createRun(genome, seed = 1) {
     aura: null,              // 目前的持續範圍（給畫面畫旋風）
     boss: null, bossCount: 0, nextBossAt: BOSSES.first,
     spawnAcc: 0, nextId: 1, novaSpin: 0,
+    herds: [], herdCd: 0,    // 地上獸群
+    animals: {},             // 這局拿到的動物小特徵 { 動物 id: 等級 }
+    animalKills: {},         // 這局各種動物打倒幾隻
   };
   run.weapons.bite = { lvl: 1, cd: 0.5, temp: false };
   for (const [id, w] of Object.entries(WEAPONS)) {
@@ -37,6 +40,7 @@ export function createRun(genome, seed = 1) {
   }
   recompute(run, true);
   refreshFusions(run, false);
+  for (let i = 0; i < HERDS.count; i++) spawnHerd(run);
   return run;
 }
 
@@ -87,6 +91,15 @@ export function recompute(run, fill = false) {
   p.dashBonus = 1 + pas('chargeInstinct', 'dashDmg');
   p.dashIframes = lv('chargeInstinct') > 0;
   p.radius = PLAYER.radius;
+  // 動物小特徵（只限這局）
+  const al = (b) => Object.entries(run.animals || {}).reduce((a, [k, l]) => a + (ANIMALS[k].bonus === b ? ANIMALS[k].per * l : 0), 0);
+  p.maxHp = Math.round(p.maxHp * (1 + al('hp')));
+  p.might *= 1 + al('might');
+  p.leech = al('leech');
+  p.armor = Math.min(0.75, p.armor + al('armor'));
+  p.bossDmg = 1 + al('bossDmg');
+  p.thorns += al('thorns');
+  p.speed *= 1 + al('speed');
   p.hp = fill ? p.maxHp : Math.min(p.maxHp, Math.round(p.hp * p.maxHp / oldMax));
 }
 
@@ -142,6 +155,7 @@ export function stepRun(run, input, dt) {
   updateProjectiles(run, dt);
   updateTraps(run, dt);
   spawnEnemies(run, dt);
+  updateHerds(run, dt);
   updateEnemies(run, dt);
   updateBoss(run, dt);
   updateHazards(run, dt);
@@ -348,8 +362,9 @@ function updateDash(run, dt) {
 
 function damage(run, e, dmg, { kb = 0, stun = 0, from = run.player, quiet = false } = {}) {
   if (e.dead) return;
-  const amount = Math.round(dmg * run.player.might);
+  const amount = Math.round(dmg * run.player.might * (e.boss ? run.player.bossDmg : 1));
   e.hp -= amount;
+  if (e.herd && !e.herd.angry) { e.herd.angry = true; run.events.push({ type: 'herdAngry', x: e.x, z: e.z, kind: e.kind }); } // 被打到才整群反擊
   e.flash = 0.12;
   if (stun) e.stun = Math.max(e.stun || 0, e.boss ? stun * 0.3 : stun);
   if (kb) {
@@ -363,6 +378,9 @@ function damage(run, e, dmg, { kb = 0, stun = 0, from = run.player, quiet = fals
     if (e.boss) bossDefeated(run, e);
     else {
       run.kills++;
+      const p = run.player;
+      if (p.leech > 0) p.hp = Math.min(p.maxHp, p.hp + p.leech); // 恐狼狼鬃：殺怪回血
+      if (e.animal) animalKilled(run, e);
       run.gems.push({ x: e.x, z: e.z, xp: e.xp, pull: false });
       const a = Math.atan2(e.z - from.z, e.x - from.x);
       run.events.push({ type: 'kill', x: e.x, z: e.z, kind: e.kind, heavy: amount >= 22 || kb >= 5, dir: a });
@@ -419,15 +437,18 @@ function updateEnemies(run, dt) {
     const dx = p.x - e.x, dz = p.z - e.z, d = Math.hypot(dx, dz) || 0.001;
     if (e.stun > 0) e.stun -= dt;
     else {
-      const def = ENEMIES[e.kind];
+      const def = ENEMIES[e.kind] || ANIMALS[e.kind];
       let sp = e.speed;
+      if (e.herd && !e.herd.angry) { graze(run, e, dt); sp = 0; }
       if (def.dash) { // 小角龍：靠近時衝刺
         e.dashCd -= dt;
         if (e.dashT > 0) { e.dashT -= dt; sp = def.dash.speed; }
         else if (e.dashCd <= 0 && d < def.dash.range) { e.dashT = def.dash.time; e.dashCd = def.dash.cd; run.events.push({ type: 'enemyDash', x: e.x, z: e.z }); }
       }
-      e.facing = Math.atan2(dz, dx);
-      e.x += (dx / d) * sp * dt; e.z += (dz / d) * sp * dt;
+      if (sp > 0) {
+        e.facing = Math.atan2(dz, dx);
+        e.x += (dx / d) * sp * dt; e.z += (dz / d) * sp * dt;
+      }
     }
     // 互相推開（只看附近格子）
     const cx = Math.floor(e.x / CELL), cz = Math.floor(e.z / CELL);
@@ -442,7 +463,7 @@ function updateEnemies(run, dt) {
     }
     confine(e, e.radius);
     // 碰到玩家就受傷
-    if (d < e.radius + p.radius + 0.1 && e.hitCd <= 0) { e.hitCd = 0.8; hurtPlayer(run, e.dmg, e); }
+    if (d < e.radius + p.radius + 0.1 && e.hitCd <= 0 && !(e.herd && !e.herd.angry)) { e.hitCd = 0.8; hurtPlayer(run, e.dmg, e); }
   }
 }
 
@@ -455,6 +476,85 @@ function hurtPlayer(run, dmg, src) {
   run.events.push({ type: 'hurt', x: p.x, z: p.z, dmg: amount, boss: !!src?.boss });
   if (p.thorns > 0 && src && !src.dead && src.hp !== undefined) damage(run, src, p.thorns, { kb: 4, quiet: true }); // 骨甲反傷
   if (run.fusions.hedgehog) spikeNova(run, weaponStats('hedgehog', run.fusions.hedgehog.lvl)); // 刺蝟要塞：被打就炸出尖刺
+}
+
+// ---- 地上獸群 ----
+function spawnHerd(run) {
+  const p = run.player, rng = run.rng;
+  const onMap = new Set(run.herds.map((h) => h.kind));
+  const kinds = Object.keys(ANIMALS).filter((k) => !onMap.has(k));
+  const kind = kinds[Math.floor(rng() * kinds.length)] || Object.keys(ANIMALS)[0];
+  let cx = 0, cz = 0;
+  for (let tries = 0; tries < 40; tries++) {
+    const a = rng() * TAU, r = rng() * (MAP.radius - 7);
+    cx = Math.cos(a) * r; cz = Math.sin(a) * r;
+    const ok = Math.hypot(cx - p.x, cz - p.z) >= HERDS.minDist
+      && MAP.rocks.every((k) => Math.hypot(cx - k.x, cz - k.z) > k.r + HERDS.spread + 1)
+      && run.herds.every((h) => Math.hypot(cx - h.x, cz - h.z) > 12);
+    if (ok) break;
+  }
+  const def = ANIMALS[kind];
+  const herd = { id: run.nextId++, kind, x: cx, z: cz, angry: false, members: [] };
+  const n = def.size[0] + Math.floor(rng() * (def.size[1] - def.size[0] + 1));
+  const hp = def.hp * WAVES.hpScale(run.time);
+  for (let i = 0; i < n; i++) {
+    const a = rng() * TAU, r = rng() * HERDS.spread;
+    const e = {
+      id: run.nextId++, kind, animal: true, herd, x: cx + Math.cos(a) * r, z: cz + Math.sin(a) * r,
+      hp, maxHp: hp, speed: def.speed * (0.9 + rng() * 0.2), dmg: def.dmg * WAVES.dmgScale(run.time),
+      radius: def.radius, xp: def.xp, hitCd: 0, stun: 0, kbx: 0, kbz: 0, flash: 0, dashT: 0, dashCd: 0,
+      facing: rng() * TAU, wx: cx, wz: cz, wt: rng() * 3,
+    };
+    confine(e, e.radius);
+    herd.members.push(e);
+    run.enemies.push(e);
+  }
+  run.herds.push(herd);
+  run.events.push({ type: 'herdSpawn', kind, x: cx, z: cz });
+}
+
+function updateHerds(run, dt) {
+  const before = run.herds.length;
+  run.herds = run.herds.filter((h) => h.members.some((e) => !e.dead));
+  if (run.herds.length < before && run.herdCd <= 0) run.herdCd = HERDS.respawn;
+  if (run.herds.length < HERDS.count) {
+    run.herdCd -= dt;
+    if (run.herdCd <= 0) { spawnHerd(run); run.herdCd = run.herds.length < HERDS.count ? HERDS.respawn : 0; }
+  }
+}
+
+// 吃草：在群的中心附近慢慢走來走去
+function graze(run, e, dt) {
+  e.wt -= dt;
+  const dx = e.wx - e.x, dz = e.wz - e.z, d = Math.hypot(dx, dz);
+  if (e.wt <= 0 || d < 0.3) {
+    const a = run.rng() * TAU, r = run.rng() * HERDS.spread;
+    e.wx = e.herd.x + Math.cos(a) * r; e.wz = e.herd.z + Math.sin(a) * r;
+    e.wt = 2 + run.rng() * 4;
+    e.grazing = run.rng() < 0.5; // 一半時間低頭吃草不動
+  }
+  if (e.grazing || d < 0.3) return;
+  e.facing = Math.atan2(dz, dx);
+  e.x += (dx / d) * HERDS.grazeSpeed * dt; e.z += (dz / d) * HERDS.grazeSpeed * dt;
+}
+
+export function animalLevelFor(kills) {
+  let lv = 0;
+  for (const k of HERDS.kills) if (kills >= k) lv++;
+  return lv;
+}
+
+function animalKilled(run, e) {
+  const k = e.kind;
+  const n = (run.animalKills[k] = (run.animalKills[k] || 0) + 1);
+  const lv = animalLevelFor(n), was = run.animals[k] || 0;
+  const next = HERDS.kills[lv];
+  run.events.push({ type: 'animalKill', kind: k, x: e.x, z: e.z, count: n, next: next ?? null, level: lv });
+  if (lv > was) {
+    run.animals[k] = lv;
+    recompute(run);
+    run.events.push({ type: 'animalTrait', kind: k, level: lv });
+  }
 }
 
 // ---- 大王 ----

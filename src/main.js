@@ -3,7 +3,7 @@ import { OutlineEffect } from 'three/addons/effects/OutlineEffect.js';
 import './style.css';
 import { SPECIES } from './data/species.js';
 import { TRAITS, FUSIONS } from './data/traits.js';
-import { MAP, BOSSES, ENEMIES } from './data/survivor.js';
+import { MAP, BOSSES, ENEMIES, ANIMALS, HERDS } from './data/survivor.js';
 import { createRun, stepRun, chooseCard, claimBossTrait } from './game/survivor.js';
 import { newGenome, addTrait, recordRun, creatureSpecies, hybridColors, serialize, deserialize } from './game/evolution.js';
 import { createModel } from './models/index.js';
@@ -137,7 +137,9 @@ function enterHub() {
     <div class="moveline"><b>出發次數</b>${g.runs || 0}</div>
     <div class="moveline" style="margin-top:6px"><b>第一隻大王</b>${fmtTime(BOSSES.first)} 出現，之後每 ${fmtTime(BOSSES.interval)} 一隻</div>
     <div class="tagline" style="margin-top:8px">組合進化（兩個特徵都有就合成）</div>
-    ${Object.values(FUSIONS).map((f) => { const have = f.needs.filter((t) => g.traits[t]).length; return `<div class="moveline"><b>${have === 2 ? '★' : `${have}/2`}</b>${f.name}：${f.needs.map((t) => TRAITS[t].name).join('＋')}</div>`; }).join('')}`;
+    ${Object.values(FUSIONS).map((f) => { const have = f.needs.filter((t) => g.traits[t]).length; return `<div class="moveline"><b>${have === 2 ? '★' : `${have}/2`}</b>${f.name}：${f.needs.map((t) => TRAITS[t].name).join('＋')}</div>`; }).join('')}
+    <div class="tagline" style="margin-top:8px">地上獸群（打 ${HERDS.kills.join('／')} 隻升 Lv1／2／3，只限這局）</div>
+    ${Object.values(ANIMALS).map((a) => `<div class="moveline"><b>${a.name}</b>${a.trait}：${a.desc}</div>`).join('')}`;
   show('screen-hub');
 }
 
@@ -160,11 +162,12 @@ function startRun() {
   setTimeout(() => banner(''), 900);
   sfx.play('start');
   updateHud(true);
+  updateAnimalChips();
 }
 
 function rebuildPlayer() {
   const old = game.player;
-  game.player = createModel(creatureSpecies({ traits: game.run.traits, order: Object.keys(game.run.traits) }));
+  game.player = createModel(creatureSpecies({ traits: game.run.traits, order: Object.keys(game.run.traits), animals: game.run.animals }));
   if (old) { game.player.position.copy(old.position); game.player.rotation.copy(old.rotation); scene.remove(old); }
   scene.add(game.player);
 }
@@ -249,10 +252,23 @@ function handleEvents(events) {
         else if (ev.dmg >= 20) floater(ev.x, 1.8, ev.z, `-${ev.dmg}`);
         break;
       case 'kill':
-        gibs.spawn(ev.x, ev.z, ENEMIES[ev.kind]?.color ?? 0x888888, ev.dir ?? 0, ev.heavy);
+        gibs.spawn(ev.x, ev.z, (ENEMIES[ev.kind] || ANIMALS[ev.kind])?.color ?? 0x888888, ev.dir ?? 0, ev.heavy || !!ANIMALS[ev.kind]);
         if (ev.heavy) fx.burst(ev.x, 0.6, ev.z, false, undefined, 0.4);
         play('hit', { volume: 0.35, rate: 1.3 }, 0.05);
         break;
+      case 'animalKill': // 打倒一隻動物：顯示進度
+        floater(ev.x, 2.2, ev.z, ev.next ? `${ANIMALS[ev.kind].name} ${ev.count}/${ev.next}` : `${ANIMALS[ev.kind].name} MAX`, 'info');
+        break;
+      case 'animalTrait': { // 拿到／升級動物小特徵：長出部位
+        const a = ANIMALS[ev.kind];
+        banner(`${a.name}的${a.trait} Lv${ev.level}：${a.desc}${ev.level > 1 ? ` ×${ev.level}` : ''}`); setTimeout(() => banner(''), 1800);
+        fx.pillar(game.run.player.x, game.run.player.z, 0x5cffb0, 10);
+        play('start', { volume: 0.8, rate: 1.4 });
+        rebuildPlayer();
+        updateAnimalChips();
+        break;
+      }
+      case 'herdAngry': play('roar', { volume: 0.6, rate: 1.6 }, 0.5); fx.dust(ev.x, ev.z, 6); break;
       case 'gem': play('ui', { volume: 0.25, rate: 1.6 }, 0.05); break;
       case 'hurt':
         game.shake = Math.max(game.shake, ev.boss ? 0.4 : 0.15);
@@ -386,6 +402,25 @@ function updateHud(instant = false) {
   }
 }
 
+// 地上獸群：還在吃草、而且在畫面外的群，畫面邊緣顯示綠色小箭頭
+const herdArrows = [];
+function updateHerdArrows() {
+  const herds = game.mode === 'run' && game.run ? game.run.herds.filter((h) => !h.angry) : [];
+  herds.forEach((h, i) => {
+    if (!herdArrows[i]) { const el = document.createElement('div'); el.className = 'herd-arrow'; el.innerHTML = '<div class="tri"></div><span></span>'; $('#hud').appendChild(el); herdArrows[i] = el; }
+    const el = herdArrows[i];
+    const a = rig.offscreenArrow(h, window.innerWidth, window.innerHeight, 30);
+    el.style.display = a ? 'block' : 'none';
+    if (a) { el.style.transform = `translate(${a.x}px, ${a.y}px)`; el.firstChild.style.transform = `rotate(${a.angle}rad)`; el.lastChild.textContent = ANIMALS[h.kind].name; }
+  });
+  for (let i = herds.length; i < herdArrows.length; i++) herdArrows[i].style.display = 'none';
+}
+
+function updateAnimalChips() {
+  const r = game.run;
+  $('#animal-chips').innerHTML = r ? Object.entries(r.animals).map(([k, lv]) => `<span>${ANIMALS[k].trait}<i>${lv}</i></span>`).join('') : '';
+}
+
 function updateBossArrow() {
   const el = $('#foe-arrow');
   const b = game.run?.boss;
@@ -491,6 +526,7 @@ function frame(now) {
     arena.update(game.t, rig.focus);
     updateHud();
     updateBossArrow();
+    updateHerdArrows();
   }
 
   fx.update(dt);

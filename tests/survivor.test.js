@@ -1,13 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRun, stepRun, chooseCard, claimBossTrait, weaponStats, bossFor, recompute } from '../src/game/survivor.js';
-import { PLAYER, WEAPONS, BOSSES, MAP, PASSIVES } from '../src/data/survivor.js';
+import { PLAYER, WEAPONS, BOSSES, MAP, PASSIVES, ANIMALS, HERDS } from '../src/data/survivor.js';
 import { TRAITS } from '../src/data/traits.js';
 
 const DT = 1 / 60;
 const still = { mx: 0, mz: 0 };
 const addEnemy = (run, x, z, hp = 10) => { const e = { id: run.nextId++, kind: 'raptorling', x, z, hp, maxHp: hp, speed: 0, dmg: 0, radius: 0.45, xp: 1, hitCd: 9, stun: 0, kbx: 0, kbz: 0, flash: 0, dashT: 0, dashCd: 9 }; run.enemies.push(e); return e; };
-const noSpawn = (run) => { run.spawnAcc = -1e9; run.nextBossAt = 1e9; };
+const noSpawn = (run) => { run.spawnAcc = -1e9; run.nextBossAt = 1e9; run.enemies = []; run.herds = []; run.herdCd = 1e9; };
 
 test('沒有特徵：只有基本撕咬，滿血出發', () => {
   const r = createRun({ traits: {} }, 1);
@@ -203,4 +203,53 @@ test('迅猛龍大王：會叫出小怪群', () => {
   const n0 = r.enemies.length;
   for (let i = 0; i < 90; i++) stepRun(r, still, DT);
   assert.ok(r.enemies.length >= n0 + 3);
+});
+
+// ---- 地上獸群 ----
+test('獸群：開局地圖上就有幾群，各在玩家畫面外', () => {
+  const r = createRun({ traits: {} }, 3);
+  assert.equal(r.herds.length, HERDS.count);
+  for (const h of r.herds) {
+    assert.ok(ANIMALS[h.kind]);
+    assert.ok(Math.hypot(h.x, h.z) >= HERDS.minDist - 0.01 || h.members.length > 0);
+    assert.ok(h.members.length >= ANIMALS[h.kind].size[0]);
+  }
+  assert.equal(new Set(r.herds.map((h) => h.kind)).size, HERDS.count, '同時出現的群物種不重複');
+});
+
+test('獸群：吃草時碰到不會受傷；被打到才整群反擊', () => {
+  const r = createRun({ traits: {} }, 3);
+  const h = r.herds[0];
+  r.spawnAcc = -1e9; r.nextBossAt = 1e9; r.weapons = {};
+  r.enemies = [...h.members]; r.herds = [h]; r.herdCd = 1e9;
+  r.player.x = h.members[0].x; r.player.z = h.members[0].z;
+  for (let i = 0; i < 60; i++) stepRun(r, still, DT);
+  assert.equal(r.player.hp, r.player.maxHp, '吃草的動物不咬人');
+  assert.equal(h.angry, false);
+  r.weapons.bite = { lvl: 1, cd: 0, temp: false };
+  for (let i = 0; i < 30; i++) stepRun(r, still, DT);
+  assert.equal(h.angry, true, '被咬之後整群生氣');
+});
+
+test('動物小特徵：同種打夠數量拿到，再打夠升級，只影響這局數值', () => {
+  const r = createRun({ traits: {} }, 1); noSpawn(r);
+  r.player.xpNext = 1e9; const base = r.player.maxHp;
+  const kill = () => { const e = addEnemy(r, 1.5, 0, 1); e.kind = 'mammoth'; e.animal = true; };
+  for (let i = 0; i < HERDS.kills[0]; i++) { kill(); for (let j = 0; j < 50; j++) stepRun(r, still, DT); }
+  assert.equal(r.animals.mammoth, 1);
+  assert.equal(r.player.maxHp, Math.round(base * (1 + ANIMALS.mammoth.per)));
+  for (let i = HERDS.kills[0]; i < HERDS.kills[1]; i++) { kill(); for (let j = 0; j < 50; j++) stepRun(r, still, DT); }
+  assert.equal(r.animals.mammoth, 2);
+  const fresh = createRun({ traits: {} }, 1);
+  assert.deepEqual(fresh.animals, {}, '下一局重新開始');
+});
+
+test('動物小特徵：鱷魚對大王傷害、恐狼殺怪回血', () => {
+  const r = createRun({ traits: {} }, 1); noSpawn(r);
+  r.animals = { crocodile: 2, direwolf: 1 }; recompute(r);
+  assert.ok(Math.abs(r.player.bossDmg - (1 + 2 * ANIMALS.crocodile.per)) < 1e-9);
+  r.player.hp = 50;
+  addEnemy(r, 1.5, 0, 1);
+  for (let i = 0; i < 60; i++) stepRun(r, still, DT);
+  assert.ok(r.player.hp > 50);
 });

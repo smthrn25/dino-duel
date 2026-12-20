@@ -250,3 +250,11 @@ h2 { margin: 0; font-size: 22px; font-weight: 800; letter-spacing: 4px; text-sha
   .result-sub { font-size: 14px; }
 }
 .hint { text-align: center; }
+
+/* 地上獸群：畫面外箭頭、這局動物小特徵 */
+.herd-arrow { position: absolute; left: 0; top: 0; width: 0; height: 0; pointer-events: none !important; display: none; }
+.herd-arrow .tri { position: absolute; left: -9px; top: -8px; width: 0; height: 0; border-left: 18px solid #5cffb0; border-top: 8px solid transparent; border-bottom: 8px solid transparent; filter: drop-shadow(0 0 4px rgba(92,255,176,.7)); }
+.herd-arrow span { position: absolute; left: -30px; top: 10px; width: 60px; text-align: center; font-size: 10px; font-weight: 700; color: #bfffe0; text-shadow: 0 1px 2px #000; }
+#animal-chips { display: flex; gap: 4px; justify-content: center; flex-wrap: wrap; margin-top: 3px; max-width: 60vw; }
+#animal-chips span { font-size: 10px; padding: 1px 6px; border-radius: 8px; background: rgba(92,255,176,.15); border: 1px solid rgba(92,255,176,.5); color: #bfffe0; }
+#animal-chips i { font-style: normal; color: var(--gold); margin-left: 2px; }
