@@ -17,7 +17,11 @@ const noOutline = (m) => { m.userData.outlineParameters = { visible: false }; re
 // radius：地圖半徑；rocks：[{x,z,r}]（碰撞也用同一份資料）
 export function buildArena(scene, { radius, rocks }) {
   const P = PALETTE;
-  scene.fog = new THREE.Fog(P.fog, 40, 110);
+  const fog = new THREE.Fog(P.fog, 40, 110);
+  scene.fog = fog;
+  const world = scene; // 下面的 scene.add 都改加到 root（切換到細胞／水生階段時整組隱藏）
+  scene = new THREE.Group();
+  world.add(scene);
 
   // 夜空：頂點顏色漸層的大球
   const skyGeo = new THREE.SphereGeometry(180, 24, 12);
@@ -137,5 +141,5 @@ export function buildArena(scene, { radius, rocks }) {
       sun.position.set(focus.x + 20, 40, focus.z + 14);
     }
   };
-  return { sun, update };
+  return { root: scene, fog, sun, update };
 }

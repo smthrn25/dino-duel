@@ -3,6 +3,7 @@
 import { MAP, PLAYER, WEAPONS, FUSION_WEAPONS, PASSIVES, WEAPON_LEVEL, ENEMIES, WAVES, BOSSES, STAT_CARDS, ANIMALS, HERDS } from '../data/survivor.js';
 import { TRAITS, FUSIONS, SPECIES_TRAITS, HYBRID_NAMES } from '../data/traits.js';
 import { createRng } from './rng.js';
+import { LAND_BONUS } from '../data/stages.js';
 import { SPECIES } from '../data/species.js';
 
 const TAU = Math.PI * 2;
@@ -17,6 +18,7 @@ export function createRun(genome, seed = 1) {
     pendingLevels: 0,
     events: [],
     traits: { ...(genome.traits || {}) }, // 永久特徵（這局中打王吸收也會加進來）
+    early: [...Object.keys(genome.cellTraits || {}), ...(genome.aquaTrait ? [genome.aquaTrait] : [])], // 細胞／水生階段帶上來的特徵
     cards: { maxhp: 0, speed: 0, magnet: 0, might: 0 },
     weapons: {},
     player: { x: 0, z: 0, facing: 0, hp: 0, maxHp: 0, iframes: 0, slow: 0, xp: 0, level: 1, xpNext: PLAYER.xpBase, dash: null, moving: false },
@@ -100,6 +102,15 @@ export function recompute(run, fill = false) {
   p.bossDmg = 1 + al('bossDmg');
   p.thorns += al('thorns');
   p.speed *= 1 + al('speed');
+  // 細胞／水生階段帶上來的小加成
+  const eb = (k) => (run.early || []).reduce((a, id) => a + (LAND_BONUS[id]?.[k] || 0), 0);
+  p.speed *= 1 + eb('speed');
+  p.thorns += eb('thorns');
+  p.regen = eb('regen');
+  p.magnet *= 1 + eb('magnet');
+  p.maxHp += Math.round(eb('hp'));
+  p.biteMult = 1 + eb('biteDmg');
+  p.sense = (run.early || []).includes('electro');
   p.hp = fill ? p.maxHp : Math.min(p.maxHp, Math.round(p.hp * p.maxHp / oldMax));
 }
 
@@ -137,6 +148,7 @@ export function stepRun(run, input, dt) {
   // 玩家移動（衝撞中照衝撞方向）
   p.iframes = Math.max(0, p.iframes - dt);
   p.slow = Math.max(0, p.slow - dt);
+  if (p.regen) p.hp = Math.min(p.maxHp, p.hp + p.regen * dt); // 葉綠素：慢慢回血
   const mx = input?.mx || 0, mz = input?.mz || 0;
   const mag = Math.min(1, Math.hypot(mx, mz));
   p.moving = false;
@@ -192,7 +204,7 @@ function updateWeapons(run, dt) {
       const t = nearestTarget(run, s.range);
       if (t) {
         p.facing = Math.atan2(t.z - p.z, t.x - p.x);
-        damage(run, t, s.dmg, { kb: 1.5 });
+        damage(run, t, s.dmg * (id === 'bite' ? p.biteMult || 1 : 1), { kb: 1.5 });
         run.events.push({ type: 'fire', weapon: id, x: t.x, z: t.z, fromX: p.x, fromZ: p.z });
         fired = true;
       }

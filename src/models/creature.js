@@ -11,7 +11,9 @@ export function buildCreature(colors = {}, genome = { traits: {} }) {
   const M = materials({ skin: colors.skin ?? 0x2f8f83, belly: colors.belly ?? 0xd6e3b0, stripe: colors.stripe ?? 0x1d4f48,
     accent: colors.accent ?? 0xffd36b, horn: 0xefe3c4, plate: colors.stripe ?? 0x1d4f48,
     fur: 0xc07a3e, furDark: 0x8a5228, fang: 0xfffbef, mane: 0xe8eaf2, shell: 0xe0ad52, shellDark: 0x6b4a22,
-    scale: 0xc9dc4a, quill: 0xfffbef, quillDark: 0x1a1410, gold: 0xf2b53c, spot: 0x16100a });
+    scale: 0xc9dc4a, quill: 0xfffbef, quillDark: 0x1a1410, gold: 0xf2b53c, spot: 0x16100a,
+    aquaFin: 0x5ab0e8, gillRed: 0xff4a5a, bone: 0xe8e0c8, electro: 0x7af0ff });
+  M.electro.emissive = new THREE.Color(0x3ab0d0);
   // 動物部位的材質記下是哪種動物，拿到時畫面層可以讓它發光
   for (const [k, ids] of Object.entries({ mammoth: ['fur', 'furDark'], smilodon: ['fang'], direwolf: ['mane'], glyptodon: ['shell', 'shellDark'],
     crocodile: ['scale'], porcupine: ['quill', 'quillDark'], cheetah: ['gold', 'spot'] })) for (const id of ids) M[id].userData.animal = k;
@@ -213,6 +215,20 @@ export function buildCreature(colors = {}, genome = { traits: {} }) {
     skull.add(mesh(new THREE.BoxGeometry(0.55, 0.05, 0.5), M.gold, 0.4, 0.36, 0));
     for (const sd of [-1, 1]) skull.add(mesh(new THREE.BoxGeometry(0.08, 0.3, 0.03), M.spot, 0.55, 0.05, sd * 0.33)); // 淚痕
   }
+
+  // ---- 水生階段帶上來的特徵（打倒滄龍 4 選 1）----
+  const aq = genome.aquaTrait;
+  if (aq === 'fin') { // 鰭：背上一片大背鰭＋前腳旁小鰭
+    const fin = new THREE.Mesh(new THREE.ConeGeometry(0.45, 0.9, 3), M.aquaFin);
+    fin.scale.set(1.6, 1, 0.25); fin.position.set(0.1, 0.95, 0); chest.add(fin);
+    for (const sd of [-1, 1]) chest.add(mesh(new THREE.ConeGeometry(0.15, 0.5, 3), M.aquaFin, 0.9, -0.1, sd * 0.55).rotateX(sd * 1.2));
+  }
+  if (aq === 'gill') for (let i = 0; i < 3; i++) for (const sd of [-1, 1]) chest.add(mesh(new THREE.BoxGeometry(0.06, 0.4, 0.04), M.gillRed, 1.05 + i * 0.1, 0.1, sd * 0.47)); // 鰓：脖子兩側紅色鰓裂
+  if (aq === 'boneJaw') { // 骨板大嘴：頭上一片片骨甲
+    for (let i = 0; i < 3; i++) skull.add(mesh(new THREE.BoxGeometry(0.28, 0.08, 0.66), M.bone, 0.2 + i * 0.25, 0.36, 0));
+    for (const sd of [-1, 1]) skull.add(mesh(new THREE.BoxGeometry(0.6, 0.22, 0.06), M.bone, 0.45, 0.02, sd * 0.33));
+  }
+  if (aq === 'electro') for (let i = 0; i < 6; i++) skull.add(mesh(new THREE.BoxGeometry(0.07, 0.07, 0.07), M.electro, 0.6 + (i % 3) * 0.12, 0.25, (i < 3 ? -1 : 1) * 0.2)); // 電感應：吻部發光的小點
 
   // 尾巴（粗尾：更粗更長，尾端有骨刺）
   const tailThick = lv('thickTail') ? 1.2 * sz('thickTail') : 1;
