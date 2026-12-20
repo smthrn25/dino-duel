@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { ARENA_RADIUS, OBSTACLES } from '../data/species.js';
 import { mergeChildren } from './merge.js';
 
 // 美術方向 C：夜戰競技場
@@ -15,9 +14,10 @@ export const PALETTE = {
 const flat = (c, extra = {}) => new THREE.MeshStandardMaterial({ color: c, flatShading: true, roughness: 0.85, ...extra });
 const noOutline = (m) => { m.userData.outlineParameters = { visible: false }; return m; };
 
-export function buildArena(scene) {
+// radius：地圖半徑；rocks：[{x,z,r}]（碰撞也用同一份資料）
+export function buildArena(scene, { radius, rocks }) {
   const P = PALETTE;
-  scene.fog = new THREE.Fog(P.fog, 55, 140);
+  scene.fog = new THREE.Fog(P.fog, 40, 110);
 
   // 夜空：頂點顏色漸層的大球
   const skyGeo = new THREE.SphereGeometry(180, 24, 12);
@@ -48,10 +48,10 @@ export function buildArena(scene) {
   sun.castShadow = true;
   sun.shadow.mapSize.set(1024, 1024);
   sun.shadow.bias = -0.0005;
-  Object.assign(sun.shadow.camera, { left: -32, right: 32, top: 32, bottom: -32, near: 1, far: 140 });
+  Object.assign(sun.shadow.camera, { left: -26, right: 26, top: 26, bottom: -26, near: 1, far: 140 });
   scene.add(sun, sun.target);
 
-  const R = ARENA_RADIUS;
+  const R = radius;
   // 不會動的物件都放進 statics，最後依材質合併（大幅減少繪製次數）
   const statics = new THREE.Group();
   const add = (m, x, y, z) => { m.position.set(x, y, z); m.castShadow = true; m.receiveShadow = true; statics.add(m); return m; };
@@ -69,7 +69,7 @@ export function buildArena(scene) {
   }
 
   // 石牆（留兩個入口缺口）
-  const segs = 36;
+  const segs = Math.round(R * 1.4);
   for (let i = 0; i < segs; i++) {
     if (i === 0 || i === segs / 2) continue;
     const a = (i / segs) * Math.PI * 2;
@@ -83,7 +83,7 @@ export function buildArena(scene) {
   // 火把：4 盞真的點光源（手機效能考量），其他只有火焰
   const flames = [];
   const flameMat = noOutline(new THREE.MeshBasicMaterial({ color: P.torchFlame }));
-  const torches = 8;
+  const torches = 12;
   for (let i = 0; i < torches; i++) {
     const a = (i / torches) * Math.PI * 2 + Math.PI / torches;
     const x = Math.cos(a) * (R + 0.9), z = Math.sin(a) * (R + 0.9);
@@ -92,41 +92,29 @@ export function buildArena(scene) {
     const flame = new THREE.Mesh(new THREE.OctahedronGeometry(0.5, 0), flameMat);
     flame.position.set(x, 3.95, z);
     scene.add(flame);
-    const light = i % 2 === 0 ? new THREE.PointLight(P.torchLight, 70, 26, 1.5) : null;
+    const light = i % 3 === 0 ? new THREE.PointLight(P.torchLight, 90, 30, 1.5) : null;
     if (light) { light.position.set(x, 4.3, z); scene.add(light); }
     flames.push({ flame, light, seed: i * 1.7 });
   }
 
-  const cutMat = noOutline(flat(0x8a6a4a));
-  // 場內障礙物：照 OBSTACLES 資料生成（碰撞也用同一份資料）
-  OBSTACLES.forEach((o, i) => {
-    if (o.type === 'rock') {
-      const r = add(new THREE.Mesh(new THREE.DodecahedronGeometry(o.r, 0), flatShared(P.rock)), o.x, o.r * 0.5, o.z);
-      r.scale.y = 0.8; r.rotation.set(i, i * 2, 0);
-    } else {
-      const g = new THREE.Group();
-      g.position.set(o.x, o.r, o.z);
-      g.rotation.y = -o.angle * Math.PI / 180;
-      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(o.r, o.r * 1.1, o.len, 7), flatShared(P.log));
-      trunk.rotation.z = Math.PI / 2;
-      g.add(trunk);
-      for (const s of [-1, 1]) { // 年輪切面
-        const cut = new THREE.Mesh(new THREE.CircleGeometry(o.r * 0.85, 7), cutMat);
-        cut.position.x = s * (o.len / 2 + 0.01); cut.rotation.y = s * Math.PI / 2;
-        g.add(cut);
-      }
-      g.updateMatrixWorld(true);
-      for (const c of [...g.children]) { // 攤平成世界座標，才能跟其他靜態物件合併
-        c.applyMatrix4(g.matrix);
-        c.castShadow = true; c.receiveShadow = true;
-        statics.add(c);
-      }
-    }
+  // 地圖上的岩石
+  rocks.forEach((o, i) => {
+    const r = add(new THREE.Mesh(new THREE.DodecahedronGeometry(o.r, 0), flatShared(P.rock)), o.x, o.r * 0.5, o.z);
+    r.scale.y = 0.8; r.rotation.set(i, i * 2, 0);
   });
+  // 地上零星的草叢（純裝飾，增加移動時的速度感）
+  for (let i = 0; i < 70; i++) {
+    const a = (i * 2.399) % (Math.PI * 2), d = 4 + ((i * 7.31) % 1) * (R - 6);
+    const tuft = new THREE.Mesh(new THREE.ConeGeometry(0.25, 0.6, 4), flatShared(i % 2 ? 0x3d5a3a : 0x4a6a3e));
+    tuft.position.set(Math.cos(a) * d, 0.3, Math.sin(a) * d);
+    tuft.userData.outlineParameters = { visible: false };
+    statics.add(tuft);
+  }
 
   // 牆外的樹影（離戰場遠，不投影子）
-  for (let i = 0; i < 30; i++) {
-    const a = (i / 30) * Math.PI * 2 + 0.11, d = R + 9 + (i % 4) * 5;
+  const trees = Math.round(R * 1.1);
+  for (let i = 0; i < trees; i++) {
+    const a = (i / trees) * Math.PI * 2 + 0.11, d = R + 9 + (i % 4) * 5;
     const h = 4 + (i % 3);
     const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.5, h, 6), flatShared(0x2a2018));
     trunk.position.set(Math.cos(a) * d, h / 2, Math.sin(a) * d);

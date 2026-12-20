@@ -1,24 +1,23 @@
 import * as THREE from 'three';
 import { OutlineEffect } from 'three/addons/effects/OutlineEffect.js';
 import './style.css';
-import { SPECIES, RULES } from './data/species.js';
-import { TRAITS, ENEMY } from './data/traits.js';
-import { createWorld, step, actionProgress, currentMove } from './game/combat.js';
-import { newGenome, buildCreature, makeEnemy, absorbOptions, recordWin, recordLoss, nextCheckpointAt, serialize, deserialize, playerPower } from './game/evolution.js';
-import { createAI, aiInput, DIFFICULTY } from './game/ai.js';
-import { createRng } from './game/rng.js';
+import { SPECIES } from './data/species.js';
+import { TRAITS } from './data/traits.js';
+import { MAP, BOSSES } from './data/survivor.js';
+import { createRun, stepRun, chooseCard, claimBossTrait } from './game/survivor.js';
+import { newGenome, addTrait, recordRun, creatureSpecies, hybridColors, serialize, deserialize } from './game/evolution.js';
 import { createModel } from './models/index.js';
 import { buildArena, PALETTE } from './render/arena.js';
 import { CameraRig } from './render/cameraRig.js';
 import { Effects } from './render/effects.js';
+import { Swarm, Gems } from './render/swarm.js';
 import { Input } from './ui/input.js';
 import { sfx } from './audio/sfx.js';
 
 const $ = (s) => document.querySelector(s);
 const DT = 1 / 60;
 const SAVE_KEY = 'dino-duel-evolution';
-const ICONS = { bite: 'i-bite', stab: 'i-stab', swing: 'i-swing', charge: 'i-charge' };
-
+const PART_LABEL = { jaw: '部位：嘴', tail: '部位：尾巴', throat: '部位：喉嚨', legs: '部位：後腿', horns: '部位：頭角', frill: '部位：頸盾', hide: '部位：皮膚', hump: '部位：肩背' };
 
 // ---- three.js 基本設定 ----
 const canvas = $('#view');
@@ -28,20 +27,21 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.1;
-// 卡通描邊：逐物件描邊，比全畫面後製省效能（手機友善）
 const outline = new OutlineEffect(renderer, { defaultThickness: 0.004, defaultColor: new THREE.Color(PALETTE.outline).toArray() });
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(42, 16 / 9, 0.1, 400);
-const arena = buildArena(scene);
-const rig = new CameraRig(camera);
+const camera = new THREE.PerspectiveCamera(48, 16 / 9, 0.1, 400);
+const arena = buildArena(scene, { radius: MAP.radius, rocks: MAP.rocks });
+const rig = new CameraRig(camera, { height: 19, back: 14, lookAhead: 1.5 }); // 拉遠一點，看得到周圍的怪群
 const fx = new Effects(scene);
+const swarm = new Swarm(scene, MAP.maxEnemies);
+const gems = new Gems(scene);
 const input = new Input($('#app'));
 
 function resize() {
   const w = window.innerWidth, h = window.innerHeight;
   renderer.setSize(w, h, false);
   camera.aspect = w / h;
-  camera.fov = w / h < 1.5 ? 52 : 42;
+  camera.fov = w / h < 1.5 ? 58 : 48;
   camera.updateProjectionMatrix();
 }
 window.addEventListener('resize', resize);
@@ -49,48 +49,46 @@ resize();
 
 // ---- 遊戲狀態 ----
 const game = {
-  mode: 'title',        // title | select | countdown | fight | result
-  genome: loadGenome(),  // 進化存檔（只存在這支手機）
-  enemy: null,           // 目前（下一個）對手
-  world: null,
-  models: [],
-  halos: [],
-  ai: null,
-  t: 0, modeT: 0, acc: 0, shake: 0, stepTimer: 0,
-  slowmo: 0,            // 擊倒最後一下的慢動作（剩餘秒數，真實時間）
+  mode: 'title',          // title | hub | run | cards | paused | result
+  genome: loadGenome() || newGenome(),
+  run: null,
+  player: null,           // 玩家模型
+  boss: null,             // { id, model }
+  showcase: [],           // 標題／巢穴展示用的模型
+  halo: null,
+  anim: { state: 'idle', t0: 0, dur: 0, sfx: null },
+  absorbed: [],           // 這局永久吸收的特徵
+  t: 0, acc: 0, shake: 0, slowmo: 0, lastHp: 0,
 };
 
-function clearModels() {
-  game.models.forEach((m) => scene.remove(m));
-  game.halos.forEach((h) => scene.remove(h));
-  game.models = []; game.halos = [];
-}
+function loadGenome() { try { return deserialize(localStorage.getItem(SAVE_KEY) || ''); } catch { return null; } }
+function saveGenome() { try { localStorage.setItem(SAVE_KEY, serialize(game.genome)); } catch { /* 私密瀏覽等存不了就算了 */ } }
+const hasProgress = () => game.genome.order.length > 0 || game.genome.runs > 0;
+const fmtTime = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 function show(id) {
   for (const s of document.querySelectorAll('.screen')) s.classList.toggle('hidden', s.id !== id);
-  $('#hud').classList.toggle('hidden', id !== null);
+  $('#hud').classList.toggle('hidden', !(game.mode === 'run' || game.mode === 'cards' || game.mode === 'paused') || id === 'screen-result');
 }
 
-// ---- 存檔 ----
-function loadGenome() {
-  try { return deserialize(localStorage.getItem(SAVE_KEY) || '') ; } catch { return null; }
+function clearShowcase() { game.showcase.forEach((m) => scene.remove(m)); game.showcase = []; }
+function clearRunModels() {
+  if (game.player) scene.remove(game.player);
+  if (game.boss) scene.remove(game.boss.model);
+  if (game.halo) scene.remove(game.halo);
+  game.player = game.boss = game.halo = null;
+  swarm.clear(); gems.clear(); fx.clearAll();
 }
-function saveGenome() {
-  try { localStorage.setItem(SAVE_KEY, serialize(game.genome)); } catch { /* 存不了就算了（例如私密瀏覽） */ }
-}
-const hasProgress = () => game.genome && (game.genome.wins > 0 || game.genome.order.length > 0);
-const playerSpecies = () => buildCreature(game.genome, { name: '你的生物', power: playerPower(game.genome.wins) });
 
-// 標題：自己的生物和下一個對手對峙，鏡頭緩慢擺動
+// ---- 標題 ----
 function enterTitle() {
-  game.mode = 'title'; game.modeT = 0;
-  clearModels();
-  const g = game.genome || newGenome(1);
-  const a = createModel(buildCreature(g)), b = createModel(SPECIES.trex);
+  game.mode = 'title';
+  clearRunModels(); clearShowcase();
+  const a = createModel(creatureSpecies(game.genome)), b = createModel(SPECIES.trex);
   a.position.set(-4.5, 0, 1); b.position.set(5, 0, 1); b.rotation.y = Math.PI;
   scene.add(a, b);
-  game.models = [a, b];
-  $('#btn-continue').textContent = hasProgress() ? `繼續進化（第 ${game.genome.wins + 1} 戰）` : '開始進化';
+  game.showcase = [a, b];
+  $('#btn-continue').textContent = hasProgress() ? '繼續進化' : '開始進化';
   $('#btn-new').classList.toggle('hidden', !hasProgress());
   show('screen-title');
 }
@@ -105,130 +103,91 @@ function askConfirm(text) {
   });
 }
 
-// 巢穴：看自己的生物、下一個對手、勝場與檢查點
+// ---- 巢穴 ----
 function enterHub() {
-  game.mode = 'hub'; game.modeT = 0;
-  if (!game.genome) { game.genome = newGenome(); saveGenome(); }
+  game.mode = 'hub';
+  clearRunModels(); clearShowcase();
   const g = game.genome;
-  game.enemy = makeEnemy(g);
-  const me = playerSpecies(), foe = game.enemy.species;
-  clearModels();
-  const m = createModel(me);
+  const m = createModel(creatureSpecies(g));
   scene.add(m);
-  game.models = [m];
-  game.halos = [fx.makeHalo(0xffd36b, me.radius + 1.2)];
-
-  $('#hub-stats').innerHTML = `勝場<b>${g.wins}</b>　最高<b>${g.best || 0}</b>　下個檢查點<b>${nextCheckpointAt(g.wins)}</b>`;
-  const lines = (s) => `<div class="moveline"><b>連段</b>${s.combo.map((c) => c.name).join('→')}</div>
-    <div class="moveline"><b>重攻</b>${s.heavy.name}　<b>抓投</b>${s.grab.name}</div>
-    <div class="moveline"><b>必殺</b>${s.special ? s.special.name : '（還沒有）'}</div>`;
-  const myChips = g.order.map((id) => `<span class="chip">${TRAITS[id].name}<i>Lv${g.traits[id]}</i></span>`).join('') || '<span class="chip">還沒有特徵</span>';
-  $('#hub-me').innerHTML = `<div class="tagline">你的生物</div><div class="n">血量 ${me.hp}</div><div class="chips">${myChips}</div>${lines(me)}`;
-  const foeChips = game.enemy.traitIds.map((id) => `<span class="chip foe">${TRAITS[id].name}${g.traits[id] ? `<i>可升 Lv${g.traits[id] + 1}</i>` : ''}</span>`).join('');
-  const aiLabel = DIFFICULTY[game.enemy.ai].label;
-  $('#hub-foe').innerHTML = `<div class="tagline">第 ${g.wins + 1} 戰・${aiLabel}</div><div class="n">${foe.name}</div>
-    <div class="l">血量 ${foe.hp}｜強度 ×${game.enemy.power.toFixed(2)}</div><div class="moveline"><b>打贏可吸收（選 1）</b></div><div class="chips">${foeChips}</div>`;
-  $('#hub-note').textContent = g.checkpoint.wins > 0
-    ? `輸了會退回第 ${g.checkpoint.wins} 勝的檢查點` : '每 5 勝存一個檢查點，輸了會退回最近的檢查點';
+  game.showcase = [m];
+  const chips = g.order.map((id) => `<span class="chip">${TRAITS[id].name}<i>Lv${g.traits[id]}</i></span>`).join('') || '<span class="chip">還沒有特徵</span>';
+  const effects = g.order.map((id) => `<div class="moveline"><b>${TRAITS[id].name}</b>${TRAITS[id].desc}</div>`).join('') || '<div class="moveline">只會基本撕咬。打倒大王就能吸收牠的特徵！</div>';
+  $('#hub-me').innerHTML = `<div class="tagline">你的生物・永久特徵</div><div class="chips">${chips}</div>${effects}`;
+  $('#hub-rec').innerHTML = `<div class="tagline">紀錄</div>
+    <div class="moveline"><b>最佳存活</b>${fmtTime(g.bestTime || 0)}</div>
+    <div class="moveline"><b>最多擊殺</b>${g.bestKills || 0}</div>
+    <div class="moveline"><b>打倒大王</b>${g.bossKills || 0} 隻</div>
+    <div class="moveline"><b>出發次數</b>${g.runs || 0}</div>
+    <div class="moveline" style="margin-top:6px"><b>第一隻大王</b>${fmtTime(BOSSES.first)} 出現，之後每 ${fmtTime(BOSSES.interval)} 一隻</div>`;
   show('screen-hub');
 }
 
-function startFight() {
-  const me = playerSpecies();
-  const foe = game.enemy.species;
-  game.world = createWorld(me, foe);
-  game.ai = createAI(createRng((Math.random() * 2 ** 32) >>> 0), game.enemy.ai);
-  clearModels();
-  game.models = [createModel(me), createModel(foe)];
-  game.models.forEach((m) => scene.add(m));
-  game.halos = [fx.makeHalo(0xffd36b, me.radius + 0.3), fx.makeHalo(0xff3d6e, foe.radius + 0.3)];
+// ---- 一局 ----
+function startRun() {
+  clearShowcase(); clearRunModels();
+  game.run = createRun(game.genome, (Math.random() * 2 ** 32) >>> 0);
+  game.absorbed = [];
+  game.player = createModel(creatureSpecies(game.genome));
+  scene.add(game.player);
+  game.halo = fx.makeHalo(0xffd36b, 1.3);
+  game.anim = { state: 'idle', t0: 0, dur: 0 };
+  game.lastHp = game.run.player.hp;
   rig.ready = false;
-  $('#p-name').textContent = '你的生物';
-  $('#e-name').textContent = `${foe.name}・第 ${game.genome.wins + 1} 戰`;
-  $('#p-por').textContent = '你';
-  $('#e-por').textContent = foe.name[0];
-  $('#lbl-light').textContent = me.combo[0].name;
-  $('#lbl-heavy').textContent = me.heavy.name;
-  $('#lbl-grab').textContent = me.grab.name;
-  $('#lbl-special').textContent = me.special ? me.special.name : '必殺';
-  $('.act.special').classList.toggle('none', !me.special);
-  $('#ico-light').setAttribute('href', `#${ICONS[me.combo[0].sfx] ?? 'i-bite'}`);
-  $('#ico-heavy').setAttribute('href', `#${ICONS[me.heavy.sfx] ?? 'i-swing'}`);
-  updateHud(true);
+  game.mode = 'run';
+  game.acc = 0;
   show(null);
-  game.mode = 'countdown'; game.modeT = 0;
-  input.setEnabled(false);
+  input.setEnabled(true);
+  banner('出發！');
+  setTimeout(() => banner(''), 900);
   sfx.play('start');
+  updateHud(true);
 }
 
-// 打贏：從對手的特徵選一個吸收
-function enterAbsorb() {
-  game.mode = 'absorb';
-  const g = game.genome;
-  clearModels();
-  const pm = createModel(playerSpecies());
-  scene.add(pm);
-  game.models = [pm];
-  const opts = absorbOptions(g, game.enemy);
-  $('#absorb-title').textContent = `打贏了${game.enemy.species.name}！選一個特徵吸收`;
-  $('#absorb-hint').textContent = (g.wins + 1) % ENEMY.checkpointEvery === 0 ? `這場是第 ${g.wins + 1} 勝：吸收後會存檢查點` : '同一個特徵再吸收一次會升級';
-  const box = $('#absorb-cards');
-  box.innerHTML = '';
-  for (const o of opts) {
-    const el = document.createElement('button');
-    el.className = 'absorb';
-    el.innerHTML = `<span class="badge${o.level ? ' up' : ''}">${o.level ? `升級 Lv${o.level}→${o.level + 1}` : '新特徵'}</span>
-      <div class="n">${o.name}</div><div class="p">${PART_LABEL[o.part] ?? ''}</div><div class="d">${o.desc}</div>`;
-    el.addEventListener('click', () => {
-      sfx.play('win');
-      const before = g.checkpoint.wins;
-      game.genome = recordWin(g, o.id);
-      saveGenome();
-      enterHub();
-      toast(game.genome.checkpoint.wins !== before ? `已存檢查點：第 ${game.genome.wins} 勝` : `吸收了「${o.name}」！`);
-    });
-    box.appendChild(el);
+function rebuildPlayer() {
+  const old = game.player;
+  game.player = createModel(creatureSpecies({ traits: game.run.traits, order: Object.keys(game.run.traits) }));
+  if (old) { game.player.position.copy(old.position); game.player.rotation.copy(old.rotation); scene.remove(old); }
+  scene.add(game.player);
+}
+
+function syncBoss() {
+  const b = game.run.boss;
+  if (b && (!game.boss || game.boss.id !== b.id)) {
+    if (game.boss) scene.remove(game.boss.model);
+    const info = b.info;
+    let model;
+    if (info.species === 'creature') model = createModel(creatureSpecies({ traits: info.traits, order: info.traitIds }, { colors: hybridColors(info.hue) }));
+    else model = createModel(SPECIES[info.species]);
+    model.scale.multiplyScalar(info.species === 'creature' ? 1.9 : 1.3);
+    scene.add(model);
+    game.boss = { id: b.id, model, kind: info.species };
   }
-  show('screen-absorb');
+  if (!b && game.boss && game.mode === 'run') { scene.remove(game.boss.model); game.boss = null; }
 }
 
-const PART_LABEL = { jaw: '部位：嘴', tail: '部位：尾巴', throat: '部位：喉嚨', legs: '部位：後腿', horns: '部位：頭角', frill: '部位：頸盾', hide: '部位：皮膚', hump: '部位：肩背' };
-
-function toast(text) {
-  const el = document.createElement('div');
-  el.className = 'toast';
-  el.textContent = text;
-  $('#app').appendChild(el);
-  setTimeout(() => el.remove(), 2500);
+function bossAnim(b) {
+  const atk = b.attack;
+  if (b.state === 'walk') return ['walk', 0, {}];
+  const k = b.state === 'windup' ? (b.stateT / 0.8) * 0.4 : 0.4 + Math.min(1, b.stateT / 0.6) * 0.6;
+  if (atk === 'roar') return ['special', b.state === 'windup' ? k * 0.5 : 0.25 + (k - 0.4) * 0.6, { sfx: 'roar' }];
+  if (atk === 'charge') return [game.boss.kind === 'trex' ? 'light' : 'heavy', k, { sfx: 'charge', step: 2 }];
+  return ['light', k, { sfx: 'bite', step: 2 }];
 }
 
-function updateHud(instant = false) {
-  const set = (fill, lag, f) => {
-    const pct = `${(f.hp / f.species.hp) * 100}%`;
-    fill.style.width = pct;
-    if (instant) { lag.style.transition = 'none'; lag.style.width = pct; void lag.offsetWidth; lag.style.transition = ''; }
-    else lag.style.width = pct; // 白色殘影慢一點跟上，看得出剛扣了多少
-  };
-  const [p, e] = game.world.fighters;
-  set($('#p-hp'), $('#p-lag'), p);
-  set($('#e-hp'), $('#e-lag'), e);
-}
-
-function updateCooldowns() {
-  const [p, e] = game.world.fighters;
-  $('.act.guard .cd').style.transform = `scaleY(${p.dodgeCd / p.species.dodge.cooldown})`;
-  const pr = p.energy / RULES.energyMax, er = e.energy / RULES.energyMax;
-  $('#p-en').style.width = `${pr * 100}%`;
-  $('#e-en').style.width = `${er * 100}%`;
-  $('#p-en').parentElement.classList.toggle('full', pr >= 1);
-  $('#e-en').parentElement.classList.toggle('full', er >= 1);
-  $('.act.special').classList.toggle('ready', pr >= 1);
-  $('.act.special .charge').style.height = `${pr * 100}%`;
+// 音效節流：同一種聲音太密集時跳過（怪一多會很吵）
+const lastSound = {};
+function play(name, opts, gap = 0.06) {
+  const now = performance.now() / 1000;
+  if (now - (lastSound[name] || 0) < gap) return;
+  lastSound[name] = now;
+  sfx.play(name, opts);
 }
 
 const v3 = new THREE.Vector3();
 function floater(x, y, z, text, kind = '') {
   v3.set(x, y, z).project(camera);
+  if (Math.abs(v3.x) > 1 || Math.abs(v3.y) > 1) return;
   const el = document.createElement('div');
   el.className = 'floater' + (kind ? ` ${kind}` : '');
   el.textContent = text;
@@ -238,6 +197,110 @@ function floater(x, y, z, text, kind = '') {
   setTimeout(() => el.remove(), 850);
 }
 
+function setAnim(state, dur, sfxKind) { game.anim = { state, t0: game.t, dur, sfx: sfxKind }; }
+
+function handleEvents(events) {
+  for (const ev of events) {
+    switch (ev.type) {
+      case 'fire':
+        if (ev.weapon === 'bite') { fx.burst(ev.x, 0.8, ev.z, false, undefined, 0.35); play('bite', { volume: 0.45 }, 0.1); setAnim('light', 0.32, 'bite'); }
+        else if (ev.weapon === 'bigBite') { fx.cone(ev.x, ev.z, ev.dir, ev.range); play('bite', { volume: 0.8, rate: 0.8 }); setAnim('light', 0.4, 'bite'); }
+        else if (ev.weapon === 'tailSweep') { fx.shockwave(ev.x, ev.z, 0xffd36b, ev.area - 1); play('swing', { volume: 0.8 }); setAnim('heavy', 0.7, 'swing'); }
+        else if (ev.weapon === 'roar') { fx.shockwave(ev.x, ev.z, 0xff3d6e, ev.area - 1); fx.shockwave(ev.x, ev.z, 0xffffff, ev.area * 0.6); play('roar', { volume: 0.9 }); setAnim('special', 0.9, 'roar'); game.shake = Math.max(game.shake, 0.2); }
+        else { fx.dust(ev.x, ev.z, 6); play('charge', { volume: 0.8 }); setAnim('heavy', 0.45, 'charge'); }
+        break;
+      case 'dashEnd': fx.dust(ev.x, ev.z, 5); break;
+      case 'hit':
+        if (ev.boss) { fx.burst(ev.x, 2.2, ev.z, ev.dmg >= 20, undefined, 0.7); floater(ev.x, 4, ev.z, `-${ev.dmg}`, ev.dmg >= 20 ? 'heavy' : ''); play('hit', { volume: 0.7 }, 0.08); }
+        else if (ev.dmg >= 20) floater(ev.x, 1.8, ev.z, `-${ev.dmg}`);
+        break;
+      case 'kill': fx.burst(ev.x, 0.6, ev.z, false, undefined, 0.3); play('hit', { volume: 0.35, rate: 1.3 }, 0.05); break;
+      case 'gem': play('ui', { volume: 0.25, rate: 1.6 }, 0.05); break;
+      case 'hurt':
+        game.shake = Math.max(game.shake, ev.boss ? 0.4 : 0.15);
+        $('#hurt-vignette').classList.add('on');
+        setTimeout(() => $('#hurt-vignette').classList.remove('on'), 60);
+        play('hitHeavy', { volume: 0.6, rate: 0.8 }, 0.1);
+        setAnim('hit', 0.25);
+        break;
+      case 'bossSpawn': banner(`大王出現：${ev.name}`); setTimeout(() => banner(''), 1800); play('roar', { volume: 1.2, rate: 0.8 }); game.shake = 0.5; break;
+      case 'bossWindup': {
+        const kind = ev.attack === 'roar' ? 'ring' : 'rect';
+        fx.telegraph(kind, ev.x, ev.z, -ev.dir, ev.attack === 'roar' ? 8.5 : ev.attack === 'charge' ? 12 : 5.5, 0.8);
+        break;
+      }
+      case 'bossAttack': play(ev.attack === 'charge' ? 'charge' : 'bite', { volume: 1, rate: 0.7 }); break;
+      case 'bossRoar': fx.roar(ev.x, ev.z); play('roar', { volume: 1.3, rate: 0.75 }); game.shake = 0.5; break;
+      case 'bossDown': fx.parry(ev.x, ev.z); fx.shockwave(ev.x, ev.z, 0xffd36b, 16); play('win'); game.shake = 0.6; game.slowmo = 0.8; break;
+      case 'death': play('ko'); fx.shockwave(ev.x, ev.z, 0xff3d6e, 10); game.slowmo = 1.2; setAnim('ko', 9); break;
+    }
+  }
+}
+
+// ---- 升級／打王選卡 ----
+function openCards() {
+  const pz = game.run.paused;
+  game.mode = 'cards';
+  input.setEnabled(false);
+  const list = $('#card-list');
+  list.innerHTML = '';
+  if (pz.type === 'levelup') {
+    $('#cards-kicker').textContent = 'LEVEL UP';
+    $('#cards-title').textContent = `升到 Lv${game.run.player.level}！選一張（只限這局）`;
+    $('#cards-hint').textContent = '';
+    for (const c of pz.cards) {
+      const badge = c.kind === 'up' ? '<span class="badge up">強化</span>' : c.kind === 'new' ? '<span class="badge temp">這局限定</span>' : '<span class="badge">能力</span>';
+      addCard(list, `${badge}<div class="n">${c.name}</div><div class="d">${c.desc}</div>`, () => {
+        chooseCard(game.run, c.id);
+        play('ui', { volume: 0.6 });
+        afterCards();
+      });
+    }
+  } else {
+    $('#cards-kicker').textContent = 'BOSS DOWN';
+    $('#cards-title').textContent = `打倒了${pz.name}！永久吸收一個特徵`;
+    $('#cards-hint').textContent = '吸收後會長出新部位，下次出發也會保留';
+    for (const o of pz.options) {
+      const badge = o.level ? `<span class="badge up">升級 Lv${o.level}→${o.level + 1}</span>` : '<span class="badge">新特徵</span>';
+      addCard(list, `${badge}<div class="n">${o.name}</div><div class="p">${PART_LABEL[o.part] ?? ''}</div><div class="d">${o.desc}</div>`, () => {
+        claimBossTrait(game.run, o.id);
+        game.genome = addTrait(game.genome, o.id);
+        saveGenome();
+        game.absorbed.push(o.name);
+        if (game.boss) { scene.remove(game.boss.model); game.boss = null; }
+        rebuildPlayer();
+        play('win');
+        toast(`永久吸收了「${o.name}」！`);
+        afterCards();
+      });
+    }
+  }
+  show('screen-cards');
+}
+
+function addCard(list, html, onPick) {
+  const el = document.createElement('button');
+  el.className = 'absorb';
+  el.innerHTML = html;
+  el.addEventListener('click', onPick, { once: true });
+  list.appendChild(el);
+}
+
+function afterCards() {
+  if (game.run.paused) { openCards(); return; }
+  game.mode = 'run';
+  show(null);
+  input.setEnabled(true);
+}
+
+function toast(text) {
+  const el = document.createElement('div');
+  el.className = 'toast';
+  el.textContent = text;
+  $('#app').appendChild(el);
+  setTimeout(() => el.remove(), 2500);
+}
+
 function banner(text) {
   const b = $('#banner');
   if (b.textContent !== text) { b.classList.remove('show'); void b.offsetWidth; }
@@ -245,193 +308,142 @@ function banner(text) {
   b.classList.toggle('show', !!text);
 }
 
-function endFight() {
-  game.mode = 'result'; game.modeT = 0;
+// ---- 結算 ----
+function endRun() {
+  if (game.mode === 'result') return;
+  game.mode = 'result';
   input.setEnabled(false);
-  const won = game.world.winner === 0;
-  sfx.play(won ? 'win' : 'lose');
+  const r = game.run;
+  game.genome = recordRun(game.genome, { time: r.time, kills: r.kills });
+  saveGenome();
   setTimeout(() => {
-    if (game.mode !== 'result') return;
-    if (won) { enterAbsorb(); return; }
-    const g = game.genome;
-    const lost = Object.values(g.traits).reduce((a, b) => a + b, 0) - Object.values(g.checkpoint.traits).reduce((a, b) => a + b, 0);
-    game.genome = recordLoss(g);
-    saveGenome();
-    const where = game.genome.wins > 0 ? `退回第 ${game.genome.wins} 勝的檢查點` : '退回起點（還沒有檢查點）';
-    $('#result-sub').textContent = g.wins === g.checkpoint.wins ? '再挑戰一次吧！' : `${where}${lost > 0 ? `，失去 ${lost} 次吸收` : ''}`;
-    $('#screen-result').classList.add('lose');
+    $('#result-text').textContent = `存活 ${fmtTime(r.time)}`;
+    const bosses = r.bossCount - (r.boss ? 1 : 0);
+    $('#result-sub').innerHTML = `擊殺 ${r.kills}｜打倒大王 ${bosses}｜等級 ${r.player.level}<br>`
+      + (game.absorbed.length ? `這局永久吸收：${game.absorbed.join('、')}` : '這局沒有吸收新特徵')
+      + `<br>最佳存活 ${fmtTime(game.genome.bestTime)}`;
     show('screen-result');
-  }, 1400);
+  }, 1500);
+}
+
+// ---- HUD ----
+function updateHud(instant = false) {
+  const r = game.run, p = r.player;
+  const pct = `${Math.max(0, p.hp / p.maxHp) * 100}%`;
+  $('#p-hp').style.width = pct;
+  const lag = $('#p-lag');
+  if (instant) { lag.style.transition = 'none'; lag.style.width = pct; void lag.offsetWidth; lag.style.transition = ''; } else lag.style.width = pct;
+  $('#hp-text').textContent = `血量 ${Math.max(0, Math.ceil(p.hp))} / ${p.maxHp}`;
+  $('#xp-fill').style.width = `${(p.xp / p.xpNext) * 100}%`;
+  $('#xp-lv').textContent = `Lv${p.level}`;
+  $('#run-time').textContent = fmtTime(r.time);
+  $('#run-kills').textContent = `擊殺 ${r.kills}`;
+  const b = r.boss;
+  $('#bossbar').classList.toggle('hidden', !b);
+  if (b) {
+    $('#boss-name').textContent = b.name;
+    const bp = `${Math.max(0, b.hp / b.maxHp) * 100}%`;
+    $('#b-hp').style.width = bp; $('#b-lag').style.width = bp;
+  }
+}
+
+function updateBossArrow() {
+  const el = $('#foe-arrow');
+  const b = game.run?.boss;
+  const a = b && game.mode === 'run' ? rig.offscreenArrow(b, window.innerWidth, window.innerHeight) : null;
+  el.style.display = a ? 'block' : 'none';
+  if (a) el.style.transform = `translate(${a.x}px, ${a.y}px) rotate(${a.angle}rad)`;
 }
 
 // ---- 按鈕 ----
 $('#btn-continue').addEventListener('click', async () => { await sfx.unlock(); sfx.play('ui'); enterHub(); });
 $('#btn-new').addEventListener('click', async () => {
   await sfx.unlock();
-  if (!(await askConfirm('重新開始會刪除目前的生物和所有特徵，確定嗎？'))) return;
+  if (!(await askConfirm('重新開始會刪除你的生物和所有永久特徵，確定嗎？'))) return;
   game.genome = newGenome();
   saveGenome();
-  sfx.play('ui');
   enterHub();
 });
 $('#btn-hub-back').addEventListener('click', () => { sfx.play('ui'); enterTitle(); });
-$('#btn-fight').addEventListener('click', () => { sfx.play('ui'); startFight(); });
+$('#btn-go').addEventListener('click', () => { sfx.play('ui'); startRun(); });
+$('#btn-again').addEventListener('click', () => { sfx.play('ui'); startRun(); });
 $('#btn-to-hub').addEventListener('click', () => { sfx.play('ui'); enterHub(); });
-$('#btn-exit').addEventListener('click', async () => {
-  sfx.play('ui');
-  if (game.mode === 'fight' && !(await askConfirm('離開這場戰鬥會算輸，確定嗎？'))) return;
-  banner('');
-  if (game.world && game.world.winner === null) { game.world.winner = 1; endFight(); } else enterHub();
+$('#btn-pause').addEventListener('click', () => {
+  if (game.mode !== 'run') return;
+  game.mode = 'paused'; input.setEnabled(false); show('screen-pause');
 });
-function syncMute() {
-  for (const b of document.querySelectorAll('.mute-toggle')) b.querySelector('use').setAttribute('href', sfx.muted ? '#i-mute' : '#i-sound');
-}
-for (const b of document.querySelectorAll('.mute-toggle')) {
-  b.addEventListener('click', async () => { await sfx.unlock(); sfx.setMuted(!sfx.muted); syncMute(); });
-}
+$('#btn-resume').addEventListener('click', () => { game.mode = 'run'; show(null); input.setEnabled(true); });
+$('#btn-giveup').addEventListener('click', () => { game.run.over = true; endRun(); });
+function syncMute() { for (const b of document.querySelectorAll('.mute-toggle')) b.querySelector('use').setAttribute('href', sfx.muted ? '#i-mute' : '#i-sound'); }
+for (const b of document.querySelectorAll('.mute-toggle')) b.addEventListener('click', async () => { await sfx.unlock(); sfx.setMuted(!sfx.muted); syncMute(); });
 syncMute();
 
 // ---- 每一幀 ----
-function animateFighter(model, f, t) {
-  model.position.set(f.x, f.y, f.z);
-  model.rotation.y = -f.facing;
-  const mv = currentMove(f);
-  const sfxKind = mv?.sfx ?? (f.state === 'special' ? f.species.special?.sfx : undefined);
-  model.userData.animate(f.state, t, actionProgress(f), f.moveSpeed, { step: f.comboStep, time: f.t, sfx: sfxKind });
-}
-
-function handleEvents(events) {
-  const w = game.world;
-  const H = (i) => 2 * (w.fighters[i].species.scale ?? 1);
-  for (const ev of events) {
-    const f = w.fighters[ev.who];
-    switch (ev.type) {
-      case 'attack': sfx.play(ev.sfx, { volume: ev.who === 0 ? 1 : 0.8, rate: ev.step === 2 ? 0.85 : 1 }); break;
-      case 'dodge': sfx.play('dodge', { volume: 0.7 }); fx.dust(f.x, f.z, 5); break;
-      case 'grabStart': sfx.play('dodge', { volume: 0.5, rate: 0.7 }); break;
-      case 'grabWhiff': floater(f.x, H(ev.who) * 2.2, f.z, '抓空', 'info'); break;
-      case 'grab': sfx.play('hit', { rate: 0.7 }); floater(f.x, H(ev.who) * 2.4, f.z, w.fighters[ev.who].species.grab.name, 'info'); break;
-      case 'special':
-        sfx.play(ev.sfx === 'roar' ? 'roar' : 'charge', { volume: 1.2 });
-        floater(f.x, H(ev.who) * 2.6, f.z, ev.name, 'parry');
-        game.shake = 0.25;
-        break;
-      case 'roar': fx.roar(f.x, f.z); sfx.play('roar', { volume: 1.3, rate: 0.9 }); game.shake = 0.5; break;
-      case 'stun': { const t = w.fighters[ev.target]; floater(t.x, H(ev.target) * 2.4, t.z, '嚇呆了！', 'info'); break; }
-      case 'block': {
-        const t = w.fighters[ev.target];
-        fx.blockSpark(t.x, H(ev.target), t.z);
-        sfx.play('hit', { volume: 0.5, rate: 1.5 });
-        floater(t.x, H(ev.target) * 2.2, t.z, ev.damage > 0 ? `格擋 -${ev.damage}` : '格擋', 'info');
-        updateHud();
-        break;
-      }
-      case 'parry': {
-        fx.parry(f.x, f.z);
-        sfx.play('start', { volume: 1, rate: 1.4 });
-        floater(f.x, H(ev.who) * 2.6, f.z, '完美格擋！', 'parry');
-        game.shake = 0.2;
-        break;
-      }
-      case 'clash': fx.parry(ev.x, ev.z); sfx.play('hitHeavy', { rate: 1.3 }); break;
-      case 'hit': {
-        const t = w.fighters[ev.target];
-        if (ev.armor) {
-          fx.armorSpark(ev.x, H(ev.target), ev.z);
-          fx.flash(game.models[ev.target], 0.08);
-          floater(ev.x, H(ev.target) * 2.3, ev.z, `霸體 -${ev.damage}`, 'info');
-          sfx.play('hit', { volume: 0.6, rate: 0.7 });
-        } else {
-          fx.burst(ev.x, H(ev.target), ev.z, ev.heavy);
-          fx.flash(game.models[ev.target]);
-          floater(ev.x, H(ev.target) * 2.3, ev.z, `-${ev.damage}`, ev.heavy ? 'heavy' : '');
-          sfx.play(ev.heavy ? 'hitHeavy' : 'hit', { volume: 1.1 });
-          if (ev.heavy) sfx.play('hit', { volume: 0.6, rate: 0.6 }); // 疊一層低音，打擊更厚
-          game.shake = ev.heavy ? 0.45 : 0.12;
-          if (ev.knockdown) fx.dust(t.x, t.z, 10);
-        }
-        updateHud();
-        break;
-      }
-      case 'getup': fx.dust(f.x, f.z, 6); break;
-      case 'ko': sfx.play('ko'); fx.shockwave(f.x, f.z, 0xffd36b, 14); game.slowmo = 1.1; break;
-    }
-  }
-}
-
-function updateFoeArrow() {
-  const el = $('#foe-arrow');
-  const foe = game.world.fighters[1];
-  const a = game.mode === 'fight' ? rig.offscreenArrow(foe, window.innerWidth, window.innerHeight) : null;
-  el.style.display = a ? 'block' : 'none';
-  if (a) el.style.transform = `translate(${a.x}px, ${a.y}px) rotate(${a.angle}rad)`;
-}
-
 let last = performance.now();
 function frame(now) {
   const realDt = Math.min((now - last) / 1000, 0.1);
   last = now;
-  // 擊倒慢動作：剩餘時間內遊戲時間變慢
-  const dt = game.slowmo > 0 ? realDt * 0.25 : realDt;
+  const dt = game.slowmo > 0 ? realDt * 0.3 : realDt;
   game.slowmo = Math.max(0, game.slowmo - realDt);
   game.t += dt;
-  game.modeT += dt;
 
   if (game.mode === 'title') {
-    // 從正面偏高處拍兩隻對峙，左右緩慢擺動（不繞到障礙物後面）
     const a = Math.sin(game.t * 0.25) * 0.35;
     camera.position.set(Math.sin(a) * 20, 11, Math.cos(a) * 20);
     camera.lookAt(0, 3.4, 0);
-    game.models[0].userData.animate('idle', game.t);
-    game.models[1].userData.animate('idle', game.t + 1.3);
+    game.showcase[0]?.userData.animate('idle', game.t);
+    game.showcase[1]?.userData.animate('idle', game.t + 1.3);
     arena.update(game.t, { x: 0, z: 0 });
-  } else if (game.mode === 'hub' || game.mode === 'absorb') {
-    // 巢穴：自己的生物在中間慢慢轉（左右是卡片）
-    const m = game.models[0];
+  } else if (game.mode === 'hub') {
+    const m = game.showcase[0];
     if (m) { m.rotation.y = game.t * 0.5; m.userData.animate('idle', game.t); }
     camera.position.set(0, 4.2, 9.5);
     camera.lookAt(0, 1.3, 0);
     arena.update(game.t, { x: 0, z: 0 });
-  } else if (game.world && ['countdown', 'fight', 'result'].includes(game.mode)) {
-    const w = game.world;
-    if (game.mode === 'countdown') {
-      const n = 3 - Math.floor(game.modeT / 0.7);
-      banner(n > 0 ? String(n) : '開打');
-      if (game.modeT > 2.1) { game.mode = 'fight'; input.setEnabled(true); sfx.play('roar'); }
-    } else if (game.mode === 'fight' && game.modeT > 0.6) banner('');
-
-    // 固定步長跑邏輯（每秒 60 次），畫面幀率不同也一樣公平
-    game.acc += dt;
-    let steps = 0;
-    while (game.acc >= DT && steps < 5) {
-      const raw = input.read();
-      const mv = rig.stickToWorld(raw.sx, raw.sy);
-      const pIn = game.mode === 'fight' ? { ...mv, light: raw.light, heavy: raw.heavy, grab: raw.grab, special: raw.special, dodge: raw.dodge, guard: raw.guard } : {};
-      const eIn = game.mode === 'fight' ? aiInput(game.ai, w, 1, DT) : {};
-      step(w, [pIn, eIn], DT);
-      handleEvents(w.events);
-      game.acc -= DT; steps++;
-      if (w.winner !== null && game.mode === 'fight') { endFight(); break; }
+  } else if (game.run && game.player) {
+    const r = game.run;
+    if (game.mode === 'run') {
+      game.acc += dt;
+      let steps = 0;
+      while (game.acc >= DT && steps < 5) {
+        const raw = input.read();
+        stepRun(r, rig.stickToWorld(raw.sx, raw.sy), DT);
+        handleEvents(r.events);
+        game.acc -= DT; steps++;
+        if (r.paused || r.over) break;
+      }
+      if (steps === 5) game.acc = 0;
+      if (r.over) endRun();
+      else if (r.paused) { game.acc = 0; openCards(); }
     }
-    if (steps === 5) game.acc = 0;
-
-    const p = w.fighters[0];
-    if (p.state === 'walk') { // 腳步聲（只有玩家，避免太吵）
-      game.stepTimer -= dt * Math.max(p.moveSpeed, 0.4);
-      if (game.stepTimer <= 0) { sfx.play('step', { volume: 0.3 }); game.stepTimer = 0.3; }
-    }
-
-    w.fighters.forEach((f, i) => {
-      animateFighter(game.models[i], f, game.t + i);
-      game.halos[i].position.set(f.x, 0.06, f.z);
-      game.halos[i].material.opacity = f.state === 'ko' ? 0 : 0.55 + Math.sin(game.t * 4) * 0.2;
-      game.halos[i].scale.setScalar(f.state === 'block' ? 1.15 : 1);
-    });
-    rig.update(p, w.fighters[1], realDt);
-    if (game.shake > 0) { rig.shake(game.shake); game.shake = Math.max(0, game.shake - realDt * 1.8); }
+    // 玩家模型
+    const p = r.player, pm = game.player;
+    pm.position.set(p.x, 0, p.z);
+    pm.rotation.y = -p.facing;
+    const an = game.anim;
+    const k = an.dur ? (game.t - an.t0) / an.dur : 1;
+    if (r.over) pm.userData.animate('ko', game.t, Math.min(1, k * 3));
+    else if (k < 1) pm.userData.animate(an.state, game.t, k, 1, { sfx: an.sfx, step: 2, time: game.t - an.t0 });
+    else pm.userData.animate(p.moving ? 'walk' : 'idle', game.t, 0, 1);
+    pm.visible = !(p.iframes > 0 && !p.dash && Math.floor(game.t * 20) % 2 === 0); // 被打後閃爍
+    game.halo.position.set(p.x, 0.06, p.z);
+    // 大王
+    syncBoss();
+    if (game.boss && r.boss) {
+      const b = r.boss, bm = game.boss.model;
+      bm.position.set(b.x, 0, b.z);
+      bm.rotation.y = -b.facing;
+      const [st, bk, ex] = bossAnim(b);
+      bm.userData.animate(st, game.t, bk, 1, ex);
+      for (const mat of bm.userData.materials) mat.emissive?.setScalar(b.flash > 0 ? 0.6 : 0);
+    } else if (game.boss && !r.boss) game.boss.model.userData.animate('ko', game.t, 1);
+    swarm.update(r.enemies, game.t);
+    gems.update(r.gems, game.t);
+    rig.update(p, null, realDt);
+    if (game.shake > 0) { rig.shake(game.shake); game.shake = Math.max(0, game.shake - realDt * 2); }
     arena.update(game.t, rig.focus);
-    updateCooldowns();
-    updateFoeArrow();
+    updateHud();
+    updateBossArrow();
   }
 
   fx.update(dt);
@@ -439,8 +451,7 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 
-// 方便自動化測試讀狀態
-window.__game = game;
+window.__game = game; // 方便自動化測試讀狀態
 window.__sfx = sfx;
 
 enterTitle();
