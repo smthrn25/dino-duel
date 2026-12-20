@@ -95,7 +95,7 @@ export function aiInput(ai, world, me, dt = 1 / 60) {
   if (!free) return input;
 
   // 3) 必殺技
-  if (f.energy >= RULES.energyMax && ai.think <= 0) {
+  if (f.species.special && f.energy >= RULES.energyMax && ai.think <= 0) {
     const sp = f.species.special;
     const ok = sp.type === 'roar' ? dist < sp.roarRange * 0.8 : dist < 10;
     if (ok && rng() < cfg.specialUse * 0.05) { ai.think = cfg.reaction; return { ...input, special: true }; }

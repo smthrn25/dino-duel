@@ -1,8 +1,10 @@
 import * as THREE from 'three';
 import { OutlineEffect } from 'three/addons/effects/OutlineEffect.js';
 import './style.css';
-import { SPECIES, SPECIES_LIST, ALT_COLORS, RULES } from './data/species.js';
-import { createWorld, step, actionProgress } from './game/combat.js';
+import { SPECIES, RULES } from './data/species.js';
+import { TRAITS, ENEMY } from './data/traits.js';
+import { createWorld, step, actionProgress, currentMove } from './game/combat.js';
+import { newGenome, buildCreature, makeEnemy, absorbOptions, recordWin, recordLoss, nextCheckpointAt, serialize, deserialize, playerPower } from './game/evolution.js';
 import { createAI, aiInput, DIFFICULTY } from './game/ai.js';
 import { createRng } from './game/rng.js';
 import { createModel } from './models/index.js';
@@ -14,7 +16,7 @@ import { sfx } from './audio/sfx.js';
 
 const $ = (s) => document.querySelector(s);
 const DT = 1 / 60;
-const DIFF_KEY = 'dino-duel-difficulty';
+const SAVE_KEY = 'dino-duel-evolution';
 const ICONS = { bite: 'i-bite', stab: 'i-stab', swing: 'i-swing', charge: 'i-charge' };
 
 
@@ -48,9 +50,8 @@ resize();
 // ---- 遊戲狀態 ----
 const game = {
   mode: 'title',        // title | select | countdown | fight | result
-  pick: SPECIES_LIST[0].id,
-  difficulty: DIFFICULTY[localStorage.getItem(DIFF_KEY)] ? localStorage.getItem(DIFF_KEY) : 'normal',
-  foeId: null,
+  genome: loadGenome(),  // 進化存檔（只存在這支手機）
+  enemy: null,           // 目前（下一個）對手
   world: null,
   models: [],
   halos: [],
@@ -70,96 +71,87 @@ function show(id) {
   $('#hud').classList.toggle('hidden', id !== null);
 }
 
-// 標題：兩隻在場中對峙，鏡頭慢慢繞
+// ---- 存檔 ----
+function loadGenome() {
+  try { return deserialize(localStorage.getItem(SAVE_KEY) || '') ; } catch { return null; }
+}
+function saveGenome() {
+  try { localStorage.setItem(SAVE_KEY, serialize(game.genome)); } catch { /* 存不了就算了（例如私密瀏覽） */ }
+}
+const hasProgress = () => game.genome && (game.genome.wins > 0 || game.genome.order.length > 0);
+const playerSpecies = () => buildCreature(game.genome, { name: '你的生物', power: playerPower(game.genome.wins) });
+
+// 標題：自己的生物和下一個對手對峙，鏡頭緩慢擺動
 function enterTitle() {
   game.mode = 'title'; game.modeT = 0;
   clearModels();
-  const a = createModel(SPECIES.trex), b = createModel(SPECIES.triceratops);
-  a.position.set(-5.5, 0, 1); b.position.set(5, 0, 1); b.rotation.y = Math.PI;
+  const g = game.genome || newGenome(1);
+  const a = createModel(buildCreature(g)), b = createModel(SPECIES.trex);
+  a.position.set(-4.5, 0, 1); b.position.set(5, 0, 1); b.rotation.y = Math.PI;
   scene.add(a, b);
   game.models = [a, b];
+  $('#btn-continue').textContent = hasProgress() ? `繼續進化（第 ${game.genome.wins + 1} 戰）` : '開始進化';
+  $('#btn-new').classList.toggle('hidden', !hasProgress());
   show('screen-title');
 }
 
-function enterSelect() {
-  game.mode = 'select'; game.modeT = 0;
-  renderCards();
-  renderDifficulty();
-  showPreview();
-  show('screen-select');
-}
-
-function showPreview() {
-  clearModels();
-  const m = createModel(SPECIES[game.pick]);
-  scene.add(m);
-  game.models = [m];
-  const halo = fx.makeHalo(0xffd36b, 3.2);
-  game.halos = [halo];
-}
-
-function renderCards() {
-  const max = { hp: 380, speed: 8, combo: 45, heavy: 30 };
-  $('#cards').innerHTML = '';
-  SPECIES_LIST.forEach((s) => {
-    const el = document.createElement('button');
-    el.className = 'card' + (s.id === game.pick ? ' selected' : '');
-    const bar = (label, v, m) => `<div class="stat"><span>${label}</span><i><b style="width:${Math.round((v / m) * 100)}%"></b></i></div>`;
-    const comboDmg = s.combo.reduce((a, m) => a + m.damage, 0);
-    el.innerHTML = `<div class="tag">已選擇</div><div class="n">${s.name}</div><div class="l">${s.latin}｜${s.role}</div><div class="b">${s.blurb}</div>
-      ${bar('血量', s.hp, max.hp)}${bar('速度', s.speed, max.speed)}${bar('連段', comboDmg, max.combo)}${bar('重攻', s.heavy.damage, max.heavy)}
-      <div class="moves"><span>${s.heavy.name}</span><span>${s.grab.name}</span><span>★${s.special.name}</span></div>`;
-    el.addEventListener('click', () => {
-      sfx.play('ui');
-      game.pick = s.id;
-      document.querySelectorAll('.card').forEach((c) => c.classList.remove('selected'));
-      el.classList.add('selected');
-      showPreview();
-    });
-    $('#cards').appendChild(el);
+function askConfirm(text) {
+  return new Promise((resolve) => {
+    $('#confirm-text').textContent = text;
+    $('#confirm').classList.remove('hidden');
+    const done = (v) => { $('#confirm').classList.add('hidden'); resolve(v); };
+    $('#confirm-yes').onclick = () => done(true);
+    $('#confirm-no').onclick = () => done(false);
   });
 }
 
-function renderDifficulty() {
-  const seg = $('#difficulty');
-  seg.innerHTML = '';
-  for (const [key, d] of Object.entries(DIFFICULTY)) {
-    const b = document.createElement('button');
-    b.textContent = d.label;
-    b.className = key === game.difficulty ? 'on' : '';
-    b.setAttribute('role', 'radio');
-    b.setAttribute('aria-checked', key === game.difficulty);
-    b.addEventListener('click', () => {
-      sfx.play('ui');
-      game.difficulty = key;
-      localStorage.setItem(DIFF_KEY, key);
-      renderDifficulty();
-    });
-    seg.appendChild(b);
-  }
+// 巢穴：看自己的生物、下一個對手、勝場與檢查點
+function enterHub() {
+  game.mode = 'hub'; game.modeT = 0;
+  if (!game.genome) { game.genome = newGenome(); saveGenome(); }
+  const g = game.genome;
+  game.enemy = makeEnemy(g);
+  const me = playerSpecies(), foe = game.enemy.species;
+  clearModels();
+  const m = createModel(me);
+  scene.add(m);
+  game.models = [m];
+  game.halos = [fx.makeHalo(0xffd36b, me.radius + 1.2)];
+
+  $('#hub-stats').innerHTML = `勝場<b>${g.wins}</b>　最高<b>${g.best || 0}</b>　下個檢查點<b>${nextCheckpointAt(g.wins)}</b>`;
+  const lines = (s) => `<div class="moveline"><b>連段</b>${s.combo.map((c) => c.name).join('→')}</div>
+    <div class="moveline"><b>重攻</b>${s.heavy.name}　<b>抓投</b>${s.grab.name}</div>
+    <div class="moveline"><b>必殺</b>${s.special ? s.special.name : '（還沒有）'}</div>`;
+  const myChips = g.order.map((id) => `<span class="chip">${TRAITS[id].name}<i>Lv${g.traits[id]}</i></span>`).join('') || '<span class="chip">還沒有特徵</span>';
+  $('#hub-me').innerHTML = `<div class="tagline">你的生物</div><div class="n">血量 ${me.hp}</div><div class="chips">${myChips}</div>${lines(me)}`;
+  const foeChips = game.enemy.traitIds.map((id) => `<span class="chip foe">${TRAITS[id].name}${g.traits[id] ? `<i>可升 Lv${g.traits[id] + 1}</i>` : ''}</span>`).join('');
+  const aiLabel = DIFFICULTY[game.enemy.ai].label;
+  $('#hub-foe').innerHTML = `<div class="tagline">第 ${g.wins + 1} 戰・${aiLabel}</div><div class="n">${foe.name}</div>
+    <div class="l">血量 ${foe.hp}｜強度 ×${game.enemy.power.toFixed(2)}</div><div class="moveline"><b>打贏可吸收（選 1）</b></div><div class="chips">${foeChips}</div>`;
+  $('#hub-note').textContent = g.checkpoint.wins > 0
+    ? `輸了會退回第 ${g.checkpoint.wins} 勝的檢查點` : '每 5 勝存一個檢查點，輸了會退回最近的檢查點';
+  show('screen-hub');
 }
 
-function startFight(sameFoe = false) {
-  const me = SPECIES[game.pick];
-  // 對手隨機（可能同種）；「再來一場」沿用同一個對手
-  if (!sameFoe || !game.foeId) game.foeId = SPECIES_LIST[Math.floor(Math.random() * SPECIES_LIST.length)].id;
-  const foe = SPECIES[game.foeId];
-  const mirror = foe.id === me.id;
+function startFight() {
+  const me = playerSpecies();
+  const foe = game.enemy.species;
   game.world = createWorld(me, foe);
-  game.ai = createAI(createRng((Math.random() * 2 ** 32) >>> 0), game.difficulty);
+  game.ai = createAI(createRng((Math.random() * 2 ** 32) >>> 0), game.enemy.ai);
   clearModels();
-  game.models = [createModel(me), createModel(foe, mirror ? ALT_COLORS[foe.id] : foe.colors)];
+  game.models = [createModel(me), createModel(foe)];
   game.models.forEach((m) => scene.add(m));
   game.halos = [fx.makeHalo(0xffd36b, me.radius + 0.3), fx.makeHalo(0xff3d6e, foe.radius + 0.3)];
   rig.ready = false;
-  $('#p-name').textContent = `${me.name}・你`;
-  $('#e-name').textContent = `${foe.name}${mirror ? '（異色）' : ''}・${DIFFICULTY[game.difficulty].label}`;
-  $('#p-por').textContent = me.name[0];
+  $('#p-name').textContent = '你的生物';
+  $('#e-name').textContent = `${foe.name}・第 ${game.genome.wins + 1} 戰`;
+  $('#p-por').textContent = '你';
   $('#e-por').textContent = foe.name[0];
   $('#lbl-light').textContent = me.combo[0].name;
   $('#lbl-heavy').textContent = me.heavy.name;
   $('#lbl-grab').textContent = me.grab.name;
-  $('#lbl-special').textContent = me.special.name;
+  $('#lbl-special').textContent = me.special ? me.special.name : '必殺';
+  $('.act.special').classList.toggle('none', !me.special);
   $('#ico-light').setAttribute('href', `#${ICONS[me.combo[0].sfx] ?? 'i-bite'}`);
   $('#ico-heavy').setAttribute('href', `#${ICONS[me.heavy.sfx] ?? 'i-swing'}`);
   updateHud(true);
@@ -167,6 +159,47 @@ function startFight(sameFoe = false) {
   game.mode = 'countdown'; game.modeT = 0;
   input.setEnabled(false);
   sfx.play('start');
+}
+
+// 打贏：從對手的特徵選一個吸收
+function enterAbsorb() {
+  game.mode = 'absorb';
+  const g = game.genome;
+  clearModels();
+  const pm = createModel(playerSpecies());
+  scene.add(pm);
+  game.models = [pm];
+  const opts = absorbOptions(g, game.enemy);
+  $('#absorb-title').textContent = `打贏了${game.enemy.species.name}！選一個特徵吸收`;
+  $('#absorb-hint').textContent = (g.wins + 1) % ENEMY.checkpointEvery === 0 ? `這場是第 ${g.wins + 1} 勝：吸收後會存檢查點` : '同一個特徵再吸收一次會升級';
+  const box = $('#absorb-cards');
+  box.innerHTML = '';
+  for (const o of opts) {
+    const el = document.createElement('button');
+    el.className = 'absorb';
+    el.innerHTML = `<span class="badge${o.level ? ' up' : ''}">${o.level ? `升級 Lv${o.level}→${o.level + 1}` : '新特徵'}</span>
+      <div class="n">${o.name}</div><div class="p">${PART_LABEL[o.part] ?? ''}</div><div class="d">${o.desc}</div>`;
+    el.addEventListener('click', () => {
+      sfx.play('win');
+      const before = g.checkpoint.wins;
+      game.genome = recordWin(g, o.id);
+      saveGenome();
+      enterHub();
+      toast(game.genome.checkpoint.wins !== before ? `已存檢查點：第 ${game.genome.wins} 勝` : `吸收了「${o.name}」！`);
+    });
+    box.appendChild(el);
+  }
+  show('screen-absorb');
+}
+
+const PART_LABEL = { jaw: '部位：嘴', tail: '部位：尾巴', throat: '部位：喉嚨', legs: '部位：後腿', horns: '部位：頭角', frill: '部位：頸盾', hide: '部位：皮膚', hump: '部位：肩背' };
+
+function toast(text) {
+  const el = document.createElement('div');
+  el.className = 'toast';
+  el.textContent = text;
+  $('#app').appendChild(el);
+  setTimeout(() => el.remove(), 2500);
 }
 
 function updateHud(instant = false) {
@@ -216,20 +249,40 @@ function endFight() {
   game.mode = 'result'; game.modeT = 0;
   input.setEnabled(false);
   const won = game.world.winner === 0;
-  $('#result-kicker').textContent = won ? 'VICTORY' : 'DEFEATED';
-  $('#result-text').textContent = won ? '勝利' : '落敗';
-  $('#screen-result').classList.toggle('lose', !won);
   sfx.play(won ? 'win' : 'lose');
-  setTimeout(() => { if (game.mode === 'result') show('screen-result'); }, 1400);
+  setTimeout(() => {
+    if (game.mode !== 'result') return;
+    if (won) { enterAbsorb(); return; }
+    const g = game.genome;
+    const lost = Object.values(g.traits).reduce((a, b) => a + b, 0) - Object.values(g.checkpoint.traits).reduce((a, b) => a + b, 0);
+    game.genome = recordLoss(g);
+    saveGenome();
+    const where = game.genome.wins > 0 ? `退回第 ${game.genome.wins} 勝的檢查點` : '退回起點（還沒有檢查點）';
+    $('#result-sub').textContent = g.wins === g.checkpoint.wins ? '再挑戰一次吧！' : `${where}${lost > 0 ? `，失去 ${lost} 次吸收` : ''}`;
+    $('#screen-result').classList.add('lose');
+    show('screen-result');
+  }, 1400);
 }
 
 // ---- 按鈕 ----
-$('#btn-start').addEventListener('click', async () => { await sfx.unlock(); sfx.play('ui'); enterSelect(); });
-$('#btn-back').addEventListener('click', () => { sfx.play('ui'); enterTitle(); });
+$('#btn-continue').addEventListener('click', async () => { await sfx.unlock(); sfx.play('ui'); enterHub(); });
+$('#btn-new').addEventListener('click', async () => {
+  await sfx.unlock();
+  if (!(await askConfirm('重新開始會刪除目前的生物和所有特徵，確定嗎？'))) return;
+  game.genome = newGenome();
+  saveGenome();
+  sfx.play('ui');
+  enterHub();
+});
+$('#btn-hub-back').addEventListener('click', () => { sfx.play('ui'); enterTitle(); });
 $('#btn-fight').addEventListener('click', () => { sfx.play('ui'); startFight(); });
-$('#btn-again').addEventListener('click', () => { sfx.play('ui'); startFight(true); });
-$('#btn-change').addEventListener('click', () => { sfx.play('ui'); enterSelect(); });
-$('#btn-exit').addEventListener('click', () => { sfx.play('ui'); banner(''); enterSelect(); });
+$('#btn-to-hub').addEventListener('click', () => { sfx.play('ui'); enterHub(); });
+$('#btn-exit').addEventListener('click', async () => {
+  sfx.play('ui');
+  if (game.mode === 'fight' && !(await askConfirm('離開這場戰鬥會算輸，確定嗎？'))) return;
+  banner('');
+  if (game.world && game.world.winner === null) { game.world.winner = 1; endFight(); } else enterHub();
+});
 function syncMute() {
   for (const b of document.querySelectorAll('.mute-toggle')) b.querySelector('use').setAttribute('href', sfx.muted ? '#i-mute' : '#i-sound');
 }
@@ -242,7 +295,9 @@ syncMute();
 function animateFighter(model, f, t) {
   model.position.set(f.x, f.y, f.z);
   model.rotation.y = -f.facing;
-  model.userData.animate(f.state, t, actionProgress(f), f.moveSpeed, { step: f.comboStep, time: f.t });
+  const mv = currentMove(f);
+  const sfxKind = mv?.sfx ?? (f.state === 'special' ? f.species.special?.sfx : undefined);
+  model.userData.animate(f.state, t, actionProgress(f), f.moveSpeed, { step: f.comboStep, time: f.t, sfx: sfxKind });
 }
 
 function handleEvents(events) {
@@ -330,15 +385,14 @@ function frame(now) {
     game.models[0].userData.animate('idle', game.t);
     game.models[1].userData.animate('idle', game.t + 1.3);
     arena.update(game.t, { x: 0, z: 0 });
-  } else if (game.mode === 'select') {
+  } else if (game.mode === 'hub' || game.mode === 'absorb') {
+    // 巢穴：自己的生物在中間慢慢轉（左右是卡片）
     const m = game.models[0];
-    m.rotation.y = game.t * 0.5;
-    m.userData.animate('idle', game.t);
-    const s = SPECIES[game.pick].scale ?? 1;
-    camera.position.set(0, 4.5 * s + 1, 12 * s + 4);
-    camera.lookAt(0, 2.4 * s, 0);
+    if (m) { m.rotation.y = game.t * 0.5; m.userData.animate('idle', game.t); }
+    camera.position.set(0, 4.2, 9.5);
+    camera.lookAt(0, 1.3, 0);
     arena.update(game.t, { x: 0, z: 0 });
-  } else if (game.world) {
+  } else if (game.world && ['countdown', 'fight', 'result'].includes(game.mode)) {
     const w = game.world;
     if (game.mode === 'countdown') {
       const n = 3 - Math.floor(game.modeT / 0.7);
