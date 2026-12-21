@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { OutlineEffect } from 'three/addons/effects/OutlineEffect.js';
 import './style.css';
 import { SPECIES } from './data/species.js';
-import { TRAITS, FUSIONS } from './data/traits.js';
+import { TRAITS, FUSIONS, SLOTS, SLOT_NAMES, SOURCE_NAMES } from './data/traits.js';
 import { MAP, BOSSES, ENEMIES, ANIMALS, HERDS } from './data/survivor.js';
 import { createRun, stepRun, chooseCard, claimBossTrait } from './game/survivor.js';
 import { newGenome, addTrait, recordRun, creatureSpecies, hybridColors, serialize, deserialize } from './game/evolution.js';
@@ -12,13 +12,18 @@ import { CameraRig } from './render/cameraRig.js';
 import { Effects } from './render/effects.js';
 import { Swarm, Gems, Allies, Spikes, Cracks, Gibs, ClawRing } from './render/swarm.js';
 import { Input } from './ui/input.js';
+import { CELL, AQUA, CELL_TRAITS, AQUA_TRAITS, STAGE_NAMES, HERD_ARROW_RANGE } from './data/stages.js';
+import { createCellRun, stepCell, cellProgress } from './game/cell.js';
+import { createAquaRun, stepAqua, aquaProgress } from './game/aqua.js';
+import { completeCell, completeAqua, recordTry } from './game/evolution.js';
+import { buildCellWorld, buildReefWorld } from './render/stageWorlds.js';
+import { CellView, AquaView, buildCell, buildFish } from './render/stageViews.js';
 import { sfx } from './audio/sfx.js';
 
 const $ = (s) => document.querySelector(s);
 const DT = 1 / 60;
 const CLOSEUP_TIME = 1.3; // 拿到動物小特徵時鏡頭特寫幾秒
 const SAVE_KEY = 'dino-duel-evolution';
-const PART_LABEL = { jaw: '部位：嘴', tail: '部位：尾巴', throat: '部位：喉嚨', legs: '部位：後腿', horns: '部位：頭角', frill: '部位：頸盾', hide: '部位：皮膚', hump: '部位：肩背' };
 
 // ---- three.js 基本設定 ----
 const canvas = $('#view');
@@ -43,6 +48,21 @@ const gibs = new Gibs(scene);
 const clawRing = new ClawRing(scene);
 let hazardMeshes = new Set(); // 目前畫在場上的震地波
 const input = new Input($('#app'));
+// 細胞（顯微鏡水滴）／水生（淺海珊瑚礁）的世界與畫面
+const cellWorld = buildCellWorld(scene, { radius: CELL.radius });
+const reefWorld = buildReefWorld(scene, { radius: AQUA.radius });
+const cellView = new CellView(scene);
+const aquaView = new AquaView(scene);
+let world = 'land';
+function setWorld(stage) {
+  world = stage;
+  arena.root.visible = stage === 'land';
+  cellWorld.root.visible = stage === 'cell';
+  reefWorld.root.visible = stage === 'aqua';
+  scene.fog = stage === 'cell' ? cellWorld.fog : stage === 'aqua' ? reefWorld.fog : arena.fog;
+  scene.background = stage === 'cell' ? cellWorld.bg : stage === 'aqua' ? reefWorld.bg : null;
+}
+const worldUpdate = (t, focus) => (world === 'cell' ? cellWorld.update(t) : world === 'aqua' ? reefWorld.update(t) : arena.update(t, focus));
 
 // 直向、橫向都能玩：直拿時鏡頭更高、更俯視，看得到上下更多範圍
 let portrait = false;
@@ -77,7 +97,15 @@ const game = {
 
 function loadGenome() { try { return deserialize(localStorage.getItem(SAVE_KEY) || ''); } catch { return null; } }
 function saveGenome() { try { localStorage.setItem(SAVE_KEY, serialize(game.genome)); } catch { /* 私密瀏覽等存不了就算了 */ } }
-const hasProgress = () => game.genome.order.length > 0 || game.genome.runs > 0;
+const hasProgress = () => game.genome.stage !== 'cell' || (game.genome.cellTries || 0) > 0;
+const stageOf = () => game.genome.stage || 'cell';
+// 依階段做展示用的模型（標題、巢穴）
+function showcaseModel() {
+  const g = game.genome, st = stageOf();
+  if (st === 'cell') { const m = buildCell(g.cellTraits); m.position.y = 0.8; return m; }
+  if (st === 'aqua') { const m = buildFish(g.cellTraits); m.position.y = 0.6; return m; }
+  return createModel(creatureSpecies(g));
+}
 const fmtTime = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 function show(id) {
@@ -93,6 +121,7 @@ function clearRunModels() {
   game.player = game.boss = game.halo = null;
   swarm.clear(); gems.clear(); fx.clearAll();
   allies.clear(); spikes.clear(); cracks.clear(); gibs.clear(); clawRing.hide();
+  cellView.clear(); aquaView.clear();
   for (const h of hazardMeshes) fx.dropHazard(h);
   hazardMeshes = new Set();
 }
@@ -101,10 +130,18 @@ function clearRunModels() {
 function enterTitle() {
   game.mode = 'title';
   clearRunModels(); clearShowcase();
-  const a = createModel(creatureSpecies(game.genome)), b = createModel(SPECIES.trex);
-  a.position.set(-4.5, 0, 1); b.position.set(5, 0, 1); b.rotation.y = Math.PI;
-  scene.add(a, b);
-  game.showcase = [a, b];
+  setWorld(stageOf());
+  if (stageOf() === 'land') {
+    const a = createModel(creatureSpecies(game.genome)), b = createModel(SPECIES.trex);
+    a.position.set(-4.5, 0, 1); b.position.set(5, 0, 1); b.rotation.y = Math.PI;
+    scene.add(a, b);
+    game.showcase = [a, b];
+  } else {
+    const a = showcaseModel(); a.scale.multiplyScalar(2.6); a.position.set(0, a.position.y * 2.6, 1);
+    scene.add(a);
+    game.showcase = [a];
+  }
+  $('#title-hint').textContent = { cell: '你是一顆細胞：吃比你小的、躲比你大的', aqua: '你是一條小魚：吃小的、咬大的、打倒滄龍上岸', land: '只用搖桿移動　攻擊全自動　打倒大王吸收牠的特徵' }[stageOf()];
   $('#btn-continue').textContent = hasProgress() ? '繼續進化' : '開始進化';
   $('#btn-new').classList.toggle('hidden', !hasProgress());
   show('screen-title');
@@ -125,12 +162,20 @@ function enterHub() {
   game.mode = 'hub';
   clearRunModels(); clearShowcase();
   const g = game.genome;
-  const m = createModel(creatureSpecies(g));
+  setWorld(stageOf());
+  const m = showcaseModel();
+  if (stageOf() !== 'land') { m.scale.multiplyScalar(1.6); m.position.y *= 1.6; }
   scene.add(m);
   game.showcase = [m];
-  const chips = g.order.map((id) => `<span class="chip">${TRAITS[id].name}<i>Lv${g.traits[id]}</i></span>`).join('') || '<span class="chip">還沒有特徵</span>';
-  const effects = g.order.map((id) => `<div class="moveline"><b>${TRAITS[id].name}</b>${TRAITS[id].desc}</div>`).join('') || '<div class="moveline">只會基本撕咬。打倒大王就能吸收牠的特徵！</div>';
-  $('#hub-me').innerHTML = `<div class="tagline">你的生物・永久特徵</div><div class="chips">${chips}</div>${effects}`;
+  $('#hub-stage').innerHTML = ['cell', 'aqua', 'land'].map((st, i) => `<span class="${st === stageOf() ? 'now' : ['cell', 'aqua', 'land'].indexOf(stageOf()) > i ? 'done' : ''}">${STAGE_NAMES[st]}</span>`).join('<i>→</i>');
+  if (stageOf() !== 'land') { stageHub(g); show('screen-hub'); return; }
+  // 7 格部位：每格是哪種恐龍的部位
+  const slotRows = SLOTS.map((sl) => {
+    const id = Object.keys(g.traits).find((t) => TRAITS[t].slot === sl);
+    return id ? `<div class="moveline slotrow"><b>${SLOT_NAMES[sl]}</b><span class="src">${SOURCE_NAMES[TRAITS[id].source]}</span>${TRAITS[id].name} Lv${g.traits[id]}：${TRAITS[id].desc}</div>`
+      : `<div class="moveline slotrow empty"><b>${SLOT_NAMES[sl]}</b>（原始）</div>`;
+  }).join('');
+  $('#hub-me').innerHTML = `<div class="tagline">你的生物・7 格部位（打倒大王換部位）</div>${slotRows}`;
   $('#hub-rec').innerHTML = `<div class="tagline">紀錄</div>
     <div class="moveline"><b>最佳存活</b>${fmtTime(g.bestTime || 0)}</div>
     <div class="moveline"><b>最多擊殺</b>${g.bestKills || 0}</div>
@@ -140,13 +185,53 @@ function enterHub() {
     <div class="tagline" style="margin-top:8px">組合進化（兩個特徵都有就合成）</div>
     ${Object.values(FUSIONS).map((f) => { const have = f.needs.filter((t) => g.traits[t]).length; return `<div class="moveline"><b>${have === 2 ? '★' : `${have}/2`}</b>${f.name}：${f.needs.map((t) => TRAITS[t].name).join('＋')}</div>`; }).join('')}
     <div class="tagline" style="margin-top:8px">地上獸群（打 ${HERDS.kills.join('／')} 隻升 Lv1／2／3，只限這局）</div>
-    ${Object.values(ANIMALS).map((a) => `<div class="moveline"><b>${a.name}</b>${a.trait}：${a.desc}</div>`).join('')}`;
+    ${Object.values(ANIMALS).map((a) => `<div class="moveline"><b>${a.name}</b>${a.trait}：${a.desc}</div>`).join('')}
+    ${earlyLines(g)}`;
+  $('.hub-note').textContent = '只用搖桿移動，攻擊全自動。撿基因升級（只限這局），打倒大王可以永久吸收牠的特徵。';
   show('screen-hub');
+}
+
+// 細胞／水生帶上來的特徵（上岸後的小加成）
+function earlyLines(g) {
+  const ids = Object.keys(g.cellTraits || {});
+  const lines = ids.map((id) => `<div class="moveline"><b>${CELL_TRAITS[id].name}</b>${CELL_TRAITS[id].landDesc}</div>`);
+  if (g.aquaTrait) lines.push(`<div class="moveline"><b>${AQUA_TRAITS[g.aquaTrait].name}</b>${AQUA_TRAITS[g.aquaTrait].landDesc}</div>`);
+  return lines.length ? `<div class="tagline" style="margin-top:8px">細胞／水生帶上來的特徵</div>${lines.join('')}` : '';
+}
+
+// 細胞／水生階段的巢穴
+function stageHub(g) {
+  const st = stageOf();
+  const owned = Object.keys(g.cellTraits || {});
+  if (st === 'cell') {
+    $('#hub-me').innerHTML = `<div class="tagline">細胞特徵（吃到發光的特殊細胞就拿到，長到夠大進化時全部帶走）</div>
+      ${Object.entries(CELL_TRAITS).map(([id, t]) => `<div class="moveline"><b>${t.name}</b>${t.cellDesc}　→ 上岸後：${t.landDesc}</div>`).join('')}`;
+    $('#hub-rec').innerHTML = `<div class="tagline">怎麼玩</div>
+      <div class="moveline"><b>綠色</b>比你小，碰到就吃掉</div>
+      <div class="moveline"><b>紅色</b>比你大，被碰到會被吃掉！</div>
+      <div class="moveline"><b>黃色</b>差不多大，吃不掉也不會被吃</div>
+      <div class="moveline"><b>目標</b>長到 ${CELL.goalR / CELL.startR} 倍大就進化成水生生物</div>
+      <div class="moveline"><b>嘗試次數</b>${g.cellTries || 0}</div>`;
+    $('.hub-note').textContent = '只用搖桿移動。吃比你小的、躲比你大的，長大到可以進化！';
+  } else {
+    $('#hub-me').innerHTML = `<div class="tagline">從細胞帶來的特徵</div>
+      ${owned.length ? owned.map((id) => `<div class="moveline"><b>${CELL_TRAITS[id].name}</b>${CELL_TRAITS[id].cellDesc}</div>`).join('') : '<div class="moveline">沒有帶特徵上來</div>'}
+      <div class="tagline" style="margin-top:8px">打倒滄龍可以選一個水生特徵（一生只有一次）</div>
+      ${Object.values(AQUA_TRAITS).map((t) => `<div class="moveline"><b>${t.name}</b>上岸後：${t.landDesc}</div>`).join('')}`;
+    $('#hub-rec').innerHTML = `<div class="tagline">怎麼玩</div>
+      <div class="moveline"><b>綠色</b>小很多，碰到直接吃掉</div>
+      <div class="moveline"><b>紅色</b>比你大，會咬你；你會自動咬附近的東西</div>
+      <div class="moveline"><b>滄龍</b>長到夠大就會出現；看到紅色預告要閃開！</div>
+      <div class="moveline"><b>嘗試次數</b>${g.aquaTries || 0}</div>`;
+    $('.hub-note').textContent = '只用搖桿移動，會自動咬。吃小的長大、打倒滄龍就能上岸！';
+  }
 }
 
 // ---- 一局 ----
 function startRun() {
   clearShowcase(); clearRunModels();
+  setWorld(stageOf());
+  if (stageOf() !== 'land') { startStageRun(); return; }
   game.run = createRun(game.genome, (Math.random() * 2 ** 32) >>> 0);
   game.absorbed = [];
   game.closeup = null;
@@ -167,9 +252,138 @@ function startRun() {
   updateAnimalChips();
 }
 
+// ---- 細胞／水生的一局 ----
+function startStageRun() {
+  const st = stageOf(), seed = (Math.random() * 2 ** 32) >>> 0;
+  game.run = st === 'cell' ? createCellRun(game.genome, seed) : createAquaRun(game.genome, seed);
+  game.biteAnim = 0;
+  rig.ready = false;
+  game.mode = 'run';
+  game.acc = 0;
+  show(null);
+  input.setEnabled(true);
+  banner(st === 'cell' ? '吃小的、躲大的！' : '長大、打倒滄龍！', true);
+  setTimeout(() => banner(''), 1500);
+  sfx.play('start');
+  updateStageHud();
+}
+
+function handleStageEvents(events) {
+  const r = game.run;
+  for (const ev of events) {
+    switch (ev.type) {
+      case 'eatFood': play('ui', { volume: 0.2, rate: 1.8 }, 0.08); break;
+      case 'eatCell': case 'eat':
+        fx.burst(ev.x, 0.6, ev.z, false, undefined, 0.5); play('bite', { volume: 0.5, rate: 1.3 }, 0.08);
+        break;
+      case 'cellTrait': {
+        const t = CELL_TRAITS[ev.id];
+        banner(`吃到「${t.name}」！\n${t.cellDesc}`, true); setTimeout(() => banner(''), 1800);
+        fx.shockwave(r.player.x, r.player.z, t.color, 6); play('start', { volume: 0.8, rate: 1.4 });
+        game.slowmo = Math.max(game.slowmo, 0.6);
+        updateStageHud();
+        break;
+      }
+      case 'spike': fx.shockwave(ev.x, ev.z, 0xff6a8a, 4); play('hit', { volume: 0.8, rate: 1.5 }); game.shake = 0.2; break;
+      case 'cellDeath': case 'aquaDeath': play('ko'); fx.shockwave(ev.x, ev.z, 0xff3d6e, 6); game.slowmo = 1.0; break;
+      case 'cellWin': fx.pillar(ev.x, ev.z, 0x5cffb0, 12); fx.shockwave(ev.x, ev.z, 0xffd36b, 10); play('win'); game.slowmo = 1.0; break;
+      case 'bite': game.biteAnim = 1; fx.burst(ev.x, 0.6, ev.z, false, undefined, 0.35); play('bite', { volume: 0.4 }, 0.1); break;
+      case 'hit': if (ev.boss) { floater(ev.x, 3, ev.z, `-${ev.dmg}`, ev.dmg >= 30 ? 'heavy' : ''); play('hit', { volume: 0.6 }, 0.08); } break;
+      case 'hurt':
+        game.shake = Math.max(game.shake, ev.boss ? 0.4 : 0.15);
+        $('#hurt-vignette').classList.add('on'); setTimeout(() => $('#hurt-vignette').classList.remove('on'), 60);
+        play('hitHeavy', { volume: 0.6, rate: 0.9 }, 0.1);
+        break;
+      case 'bossSpawn': banner(`${ev.name}出現了！`); setTimeout(() => banner(''), 1800); play('roar', { volume: 1.2, rate: 0.7 }); game.shake = 0.5; break;
+      case 'bossWindup': fx.telegraph('rect', ev.x, ev.z, -ev.dir, ev.len, 1.0); play('swing', { volume: 0.8, rate: 0.6 }); break;
+      case 'bossLunge': play('charge', { volume: 1, rate: 0.8 }); break;
+      case 'bossDown': fx.parry(ev.x, ev.z); fx.shockwave(ev.x, ev.z, 0xffd36b, 14); play('win'); game.shake = 0.6; game.slowmo = 0.8; break;
+    }
+  }
+}
+
+function updateStageHud() {
+  const r = game.run, p = r.player, cell = r.kind === 'cell';
+  const prog = cell ? cellProgress(r) : aquaProgress(r);
+  const hpPct = cell ? 100 : Math.max(0, p.hp / p.maxHp) * 100;
+  $('#p-hp').style.width = `${hpPct}%`; $('#p-lag').style.width = `${hpPct}%`;
+  $('#hp-text').textContent = cell ? '細胞（被吃掉就重來）' : `血量 ${Math.max(0, Math.ceil(p.hp))} / ${p.maxHp}`;
+  $('#xp-fill').style.width = `${prog * 100}%`;
+  $('#xp-lv').textContent = cell ? `體型 ${Math.round(prog * 100)}%` : r.boss || r.won ? '打倒滄龍！' : `體型 ${Math.round(prog * 100)}%`;
+  $('#run-time').textContent = fmtTime(r.time);
+  $('#run-kills').textContent = `吃掉 ${r.eaten}`;
+  const b = r.boss;
+  $('#bossbar').classList.toggle('hidden', !b);
+  if (b) { $('#boss-name').textContent = b.name; const bp = `${Math.max(0, b.hp / b.maxHp) * 100}%`; $('#b-hp').style.width = bp; $('#b-lag').style.width = bp; }
+  const ids = cell ? [...Object.keys(r.owned), ...r.gained] : Object.keys(r.cell || {});
+  $('#animal-chips').innerHTML = ids.map((id) => `<span>${CELL_TRAITS[id].name}</span>`).join('');
+}
+
+function stageFrame(dt, realDt) {
+  const r = game.run;
+  if (game.mode === 'run') {
+    game.acc += dt;
+    let steps = 0;
+    while (game.acc >= DT && steps < 5) {
+      const raw = input.read();
+      (r.kind === 'cell' ? stepCell : stepAqua)(r, rig.stickToWorld(raw.sx, raw.sy), DT);
+      handleStageEvents(r.events);
+      game.acc -= DT; steps++;
+      if (r.paused || r.over) break;
+    }
+    if (steps === 5) game.acc = 0;
+    if (r.over) endStageRun();
+    else if (r.paused) { game.acc = 0; openCards(); }
+  }
+  game.biteAnim = Math.max(0, (game.biteAnim || 0) - realDt * 4);
+  if (r.kind === 'cell') cellView.update(r, game.t); else aquaView.update(r, game.t, game.biteAnim);
+  // 鏡頭跟著體型拉遠
+  const zoom = r.kind === 'cell' ? 0.42 + 0.3 * r.player.r : 0.5 + 0.28 * r.player.r;
+  rig.height = (rig.baseH ?? 19) * zoom; rig.back = (rig.baseB ?? 14) * zoom;
+  rig.update(r.player, null, realDt);
+  if (game.shake > 0) { rig.shake(game.shake); game.shake = Math.max(0, game.shake - realDt * 2); }
+  worldUpdate(game.t, rig.focus);
+  updateStageHud();
+  const b = r.boss, el = $('#foe-arrow');
+  const a = b && game.mode === 'run' ? rig.offscreenArrow(b, window.innerWidth, window.innerHeight) : null;
+  el.style.display = a ? 'block' : 'none';
+  if (a) el.style.transform = `translate(${a.x}px, ${a.y}px) rotate(${a.angle}rad)`;
+}
+
+function endStageRun() {
+  if (game.mode === 'result') return;
+  game.mode = 'result';
+  input.setEnabled(false);
+  const r = game.run;
+  let title, sub, again;
+  if (r.kind === 'cell' && r.won) {
+    game.genome = completeCell(game.genome, r.gained);
+    title = '進化成功！';
+    sub = `你長成了水生生物！<br>帶走的細胞特徵：${r.gained.length ? r.gained.map((id) => CELL_TRAITS[id].name).join('、') : '沒有'}`;
+    again = '進入水生';
+  } else if (r.kind === 'aqua' && r.won) {
+    title = '上岸了！';
+    sub = `打倒滄龍，吸收了「${AQUA_TRAITS[game.genome.aquaTrait]?.name ?? ''}」<br>接下來是恐龍的世界！`;
+    again = '上岸出發';
+  } else {
+    game.genome = recordTry(game.genome, r.kind);
+    title = r.kind === 'cell' ? '被吃掉了' : '被吃掉了';
+    sub = `存活 ${fmtTime(r.time)}｜吃掉 ${r.eaten}<br>${r.kind === 'cell' ? `體型 ${Math.round(cellProgress(r) * 100)}%（這局吃到的特徵沒帶走）` : `體型 ${Math.round(aquaProgress(r) * 100)}%`}`;
+    again = '再試一次';
+  }
+  saveGenome();
+  setTimeout(() => {
+    $('#result-kicker').textContent = r.won ? 'EVOLVED' : 'TRY AGAIN';
+    $('#result-text').textContent = title;
+    $('#result-sub').innerHTML = sub;
+    $('#btn-again').textContent = again;
+    show('screen-result');
+  }, 1300);
+}
+
 function rebuildPlayer() {
   const old = game.player;
-  game.player = createModel(creatureSpecies({ traits: game.run.traits, order: Object.keys(game.run.traits), animals: game.run.animals }));
+  game.player = createModel(creatureSpecies({ traits: game.run.traits, order: Object.keys(game.run.traits), animals: game.run.animals, cellTraits: game.genome.cellTraits, aquaTrait: game.genome.aquaTrait }));
   if (old) { game.player.position.copy(old.position); game.player.rotation.copy(old.rotation); scene.remove(old); }
   scene.add(game.player);
 }
@@ -237,6 +451,8 @@ function handleEvents(events) {
         else if (ev.weapon === 'meteorClub') { fx.shockwave(ev.x, ev.z, 0xff8a3d, ev.area - 1); fx.shockwave(ev.x, ev.z, 0xffd36b, ev.area * 0.6); fx.dust(ev.x, ev.z, 12); play('hitHeavy', { volume: 1 }); setAnim('heavy', 0.7, 'swing'); game.shake = Math.max(game.shake, 0.4); }
         else if (ev.weapon === 'tailClub') { fx.shockwave(ev.x, ev.z, 0xff8a3d, ev.area); fx.dust(ev.x, ev.z, 8); play('hitHeavy', { volume: 0.8, rate: 0.9 }); setAnim('heavy', 0.6, 'swing'); game.shake = Math.max(game.shake, 0.2); }
         else if (ev.weapon === 'spikes') play('dodge', { volume: 0.35, rate: 1.4 }, 0.15);
+        else if (ev.weapon === 'stomp') { fx.shockwave(ev.x, ev.z, 0xd8b070, ev.area - 0.5); fx.dust(ev.x, ev.z, 5); play('step', { volume: 0.7, rate: 0.8 }, 0.1); game.shake = Math.max(game.shake, 0.08); }
+        else if (ev.weapon === 'rake') { fx.burst(ev.x, 0.8, ev.z, false, undefined, 0.45); play('swing', { volume: 0.4, rate: 1.5 }, 0.08); }
         else { fx.dust(ev.x, ev.z, 6); play('charge', { volume: 0.8 }); setAnim('heavy', 0.45, 'charge'); }
         break;
       case 'levelup': fx.pillar(game.run.player.x, game.run.player.z); play('start', { volume: 0.7, rate: 1.2 }); break;
@@ -314,13 +530,27 @@ function openCards() {
         afterCards();
       });
     }
+  } else if (pz.type === 'aquaBoss') {
+    $('#cards-kicker').textContent = 'BOSS DOWN';
+    $('#cards-title').textContent = `打倒了${pz.name}！選一個水生特徵帶上岸`;
+    $('#cards-hint').textContent = '一生只能選一次，選了就上岸';
+    for (const o of pz.options) {
+      addCard(list, `<span class="badge">水生特徵</span><div class="n">${o.name}</div><div class="d">上岸後：${o.landDesc}</div>`, () => {
+        game.genome = completeAqua(game.genome, o.id);
+        saveGenome();
+        game.run.paused = null;
+        play('win');
+        endStageRun();
+      });
+    }
   } else {
     $('#cards-kicker').textContent = 'BOSS DOWN';
-    $('#cards-title').textContent = `打倒了${pz.name}！永久吸收一個特徵`;
-    $('#cards-hint').textContent = '吸收後會長出新部位，下次出發也會保留';
+    $('#cards-title').textContent = `打倒了${pz.name}！永久吸收一個部位`;
+    $('#cards-hint').textContent = '每一格只能放一種恐龍的部位；吸收後永久保留';
     for (const o of pz.options) {
-      const badge = o.level ? `<span class="badge up">升級 Lv${o.level}→${o.level + 1}</span>` : '<span class="badge">新特徵</span>';
-      addCard(list, `${badge}<div class="n">${o.name}</div><div class="p">${PART_LABEL[o.part] ?? ''}</div><div class="d">${o.desc}</div>`, () => {
+      const badge = o.level ? `<span class="badge up">升級 Lv${o.level}→${o.level + 1}</span>` : o.replaces ? '<span class="badge temp">替換</span>' : '<span class="badge">新部位</span>';
+      const swap = o.replaces ? `<div class="swap">會換掉：${TRAITS[o.replaces].name}（${SOURCE_NAMES[TRAITS[o.replaces].source]}）</div>` : '';
+      addCard(list, `${badge}<div class="n">${o.name}</div><div class="p">${SLOT_NAMES[o.slot]}｜${SOURCE_NAMES[o.source]}</div><div class="d">${o.desc}</div>${swap}`, () => {
         claimBossTrait(game.run, o.id);
         game.genome = addTrait(game.genome, o.id);
         saveGenome();
@@ -376,6 +606,8 @@ function endRun() {
   game.genome = recordRun(game.genome, { time: r.time, kills: r.kills });
   saveGenome();
   setTimeout(() => {
+    $('#result-kicker').textContent = 'RUN OVER';
+    $('#btn-again').textContent = '再出發';
     $('#result-text').textContent = `存活 ${fmtTime(r.time)}`;
     const bosses = r.bossCount - (r.boss ? 1 : 0);
     $('#result-sub').innerHTML = `擊殺 ${r.kills}｜打倒大王 ${bosses}｜等級 ${r.player.level}<br>`
@@ -421,7 +653,8 @@ function herdArrow(h, p) {
 }
 
 function updateHerdArrows() {
-  const herds = game.mode === 'run' && game.run ? game.run.herds.filter((h) => !h.angry) : [];
+  const p0 = game.run?.player;
+  const herds = game.mode === 'run' && game.run ? game.run.herds.filter((h) => !h.angry && (p0.sense || Math.hypot(h.x - p0.x, h.z - p0.z) < HERD_ARROW_RANGE)) : []; // 電感應：不限距離
   herds.forEach((h, i) => {
     if (!herdArrows[i]) { const el = document.createElement('div'); el.className = 'herd-arrow'; el.innerHTML = '<div class="tri"></div><span></span>'; $('#hud').appendChild(el); herdArrows[i] = el; }
     const el = herdArrows[i];
@@ -449,7 +682,7 @@ function updateBossArrow() {
 $('#btn-continue').addEventListener('click', async () => { await sfx.unlock(); sfx.play('ui'); enterHub(); });
 $('#btn-new').addEventListener('click', async () => {
   await sfx.unlock();
-  if (!(await askConfirm('重新開始會刪除你的生物和所有永久特徵，確定嗎？'))) return;
+  if (!(await askConfirm('重新開始會刪除你的生物和所有永久特徵，從細胞重新進化，確定嗎？'))) return;
   game.genome = newGenome();
   saveGenome();
   enterHub();
@@ -463,7 +696,7 @@ $('#btn-pause').addEventListener('click', () => {
   game.mode = 'paused'; input.setEnabled(false); show('screen-pause');
 });
 $('#btn-resume').addEventListener('click', () => { game.mode = 'run'; show(null); input.setEnabled(true); });
-$('#btn-giveup').addEventListener('click', () => { game.run.over = true; endRun(); });
+$('#btn-giveup').addEventListener('click', () => { game.run.over = true; if (game.run.kind) endStageRun(); else endRun(); });
 function syncMute() { for (const b of document.querySelectorAll('.mute-toggle')) b.querySelector('use').setAttribute('href', sfx.muted ? '#i-mute' : '#i-sound'); }
 for (const b of document.querySelectorAll('.mute-toggle')) b.addEventListener('click', async () => { await sfx.unlock(); sfx.setMuted(!sfx.muted); syncMute(); });
 syncMute();
@@ -481,16 +714,19 @@ function frame(now) {
     const a = Math.sin(game.t * 0.25) * 0.35, far = portrait ? 1.9 : 1;
     camera.position.set(Math.sin(a) * 20 * far, 11 * far, Math.cos(a) * 20 * far);
     camera.lookAt(0, portrait ? 1.5 : 3.4, 0);
-    game.showcase[0]?.userData.animate('idle', game.t);
-    game.showcase[1]?.userData.animate('idle', game.t + 1.3);
-    arena.update(game.t, { x: 0, z: 0 });
+    game.showcase[0]?.userData.animate?.('idle', game.t);
+    game.showcase[1]?.userData.animate?.('idle', game.t + 1.3);
+    if (world !== 'land' && game.showcase[0]) game.showcase[0].rotation.y = game.t * 0.4;
+    worldUpdate(game.t, { x: 0, z: 0 });
   } else if (game.mode === 'hub') {
     const m = game.showcase[0];
-    if (m) { m.rotation.y = game.t * 0.5; m.userData.animate('idle', game.t); }
-    const sc = creatureSpecies(game.genome).scale * (portrait ? 1.6 : 1); // 生物長大了（或直拿）鏡頭就拉遠
+    if (m) { m.rotation.y = game.t * 0.5; m.userData.animate?.('idle', game.t); }
+    const sc = (world === 'land' ? creatureSpecies(game.genome).scale : 0.8) * (portrait ? 1.6 : 1); // 生物長大了（或直拿）鏡頭就拉遠
     camera.position.set(0, 4.2 * sc, 9.5 * sc);
     camera.lookAt(0, 1.3 * sc, 0);
-    arena.update(game.t, { x: 0, z: 0 });
+    worldUpdate(game.t, { x: 0, z: 0 });
+  } else if (game.run && game.run.kind) {
+    stageFrame(dt, realDt);
   } else if (game.run && game.player) {
     const r = game.run;
     if (game.mode === 'run') {

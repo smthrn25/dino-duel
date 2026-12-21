@@ -1,7 +1,8 @@
 // 音效：Web Audio 播放 public/sfx 裡的音檔
 // iPhone 注意事項：
 // 1. 一定要在使用者點擊時才能啟動 → 在「開始」按鈕呼叫 unlock()
-// 2. 預設會被靜音開關靜音 → 設 navigator.audioSession.type = 'playback'（Safari 16.4+）
+// 2. 聲音模式設 navigator.audioSession.type = 'ambient'（Safari 16.4+）：可以跟手機正在放的音樂一起播，不會把 Spotify 等打斷
+//    代價：靜音開關打開時遊戲音效會沒聲音（開發者選定 2026-12-20：音樂優先，取代原本的 'playback'）
 //    部分 iOS 版本有回報失效，要實機確認
 import { SFX } from '../data/sfx.js';
 
@@ -17,7 +18,7 @@ class Sfx {
 
   async unlock() {
     if (this.ctx) { if (this.ctx.state === 'suspended') await this.ctx.resume(); return; }
-    try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch { /* 不支援就算了 */ }
+    try { if (navigator.audioSession) navigator.audioSession.type = 'ambient'; } catch { /* 不支援就算了 */ }
     const Ctx = window.AudioContext || window.webkitAudioContext;
     if (!Ctx) return;
     this.ctx = new Ctx();

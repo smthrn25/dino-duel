@@ -82,7 +82,7 @@
           <button class="cta" id="btn-continue">開始進化</button>
           <button class="ghost big hidden" id="btn-new">重新開始</button>
         </div>
-        <p class="hint">只用搖桿移動　攻擊全自動　打倒大王吸收牠的特徵</p>
+        <p class="hint" id="title-hint">只用搖桿移動　攻擊全自動　打倒大王吸收牠的特徵</p>
       </div>
     </section>
 
@@ -90,7 +90,7 @@
     <section id="screen-hub" class="screen hidden">
       <div class="select-top">
         <button class="ghost" id="btn-hub-back"><svg><use href="#i-back"/></svg>標題</button>
-        <h2>巢穴</h2>
+        <div class="hub-title"><h2>巢穴</h2><div id="hub-stage"></div></div>
         <button class="icon mute-toggle" aria-label="靜音"><svg><use href="#i-sound"/></svg></button>
       </div>
       <div id="hub-panels">
@@ -106,7 +106,7 @@
     <!-- 結算 -->
     <section id="screen-result" class="screen hidden">
       <div class="result-card">
-        <div class="kicker">RUN OVER</div>
+        <div class="kicker" id="result-kicker">RUN OVER</div>
         <h1 id="result-text">存活 0:00</h1>
         <p class="result-sub" id="result-sub"></p>
         <div class="row">
