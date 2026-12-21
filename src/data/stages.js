@@ -63,6 +63,7 @@ export const CELL = {
 // ---- 水生階段 ----
 export const AQUA = {
   radius: 34,
+  shoreHalf: 9,          // 打倒滄龍後，南邊沙灘的開口半寬（游過去就上岸）
   startR: 0.6,
   bossAt: 3.0,           // 長到這麼大，滄龍出現
   hp: 100,

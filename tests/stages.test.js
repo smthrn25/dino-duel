@@ -93,3 +93,17 @@ test('上岸：細胞／水生特徵變成小加成', () => {
   assert.equal(p.regen, LAND_BONUS.chloroplast.regen);
   assert.equal(createRun({ traits: {}, aquaTrait: 'electro' }, 1).player.sense, true);
 });
+
+test('水生：打倒滄龍後游到南邊沙灘就上岸', async () => {
+  const { startShore } = await import('../src/game/aqua.js');
+  const r = createAquaRun(g0, 1); quietAqua(r);
+  startShore(r);
+  r.player.x = 0; r.player.z = AQUA.radius - 1;
+  let reached = false;
+  for (let i = 0; i < 400 && !reached; i++) { stepAqua(r, { mx: 0, mz: 1 }, DT); reached = r.reachedShore; }
+  assert.equal(reached, true);
+  const r2 = createAquaRun(g0, 1); quietAqua(r2);
+  r2.player.x = 0; r2.player.z = AQUA.radius - 1;
+  for (let i = 0; i < 200; i++) stepAqua(r2, { mx: 0, mz: 1 }, DT);
+  assert.ok(!r2.reachedShore, '還沒打倒滄龍時出不去');
+});

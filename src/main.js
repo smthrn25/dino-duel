@@ -12,9 +12,10 @@ import { CameraRig } from './render/cameraRig.js';
 import { Effects } from './render/effects.js';
 import { Swarm, Gems, Allies, Spikes, Cracks, Gibs, ClawRing } from './render/swarm.js';
 import { Input } from './ui/input.js';
-import { CELL, AQUA, CELL_TRAITS, AQUA_TRAITS, STAGE_NAMES, HERD_ARROW_RANGE } from './data/stages.js';
+import { CELL, AQUA, CELL_TRAITS, AQUA_TRAITS, STAGE_NAMES, HERD_ARROW_RANGE, SEA_CREATURES } from './data/stages.js';
 import { createCellRun, stepCell, cellProgress } from './game/cell.js';
-import { createAquaRun, stepAqua, aquaProgress } from './game/aqua.js';
+import { createAquaRun, stepAqua, aquaProgress, startShore } from './game/aqua.js';
+import { Swallow, swallowMaterials } from './render/swallow.js';
 import { completeCell, completeAqua, recordTry } from './game/evolution.js';
 import { buildCellWorld, buildReefWorld } from './render/stageWorlds.js';
 import { CellView, AquaView, buildCell, buildFish } from './render/stageViews.js';
@@ -49,9 +50,12 @@ const clawRing = new ClawRing(scene);
 let hazardMeshes = new Set(); // 目前畫在場上的震地波
 const input = new Input($('#app'));
 // 細胞（顯微鏡水滴）／水生（淺海珊瑚礁）的世界與畫面
-const cellWorld = buildCellWorld(scene, { radius: CELL.radius });
+const cellLayer = new THREE.Group(); // 細胞的水滴和細胞都放這層：進化到水生時整層縮小，變成珊瑚礁裡的一小團水
+scene.add(cellLayer);
+const cellWorld = buildCellWorld(cellLayer, { radius: CELL.radius });
 const reefWorld = buildReefWorld(scene, { radius: AQUA.radius });
-const cellView = new CellView(scene);
+const cellView = new CellView(cellLayer);
+const swallow = new Swallow(scene);
 const aquaView = new AquaView(scene);
 let world = 'land';
 function setWorld(stage) {
@@ -121,7 +125,7 @@ function clearRunModels() {
   game.player = game.boss = game.halo = null;
   swarm.clear(); gems.clear(); fx.clearAll();
   allies.clear(); spikes.clear(); cracks.clear(); gibs.clear(); clawRing.hide();
-  cellView.clear(); aquaView.clear();
+  cellView.clear(); aquaView.clear(); swallow.clear();
   for (const h of hazardMeshes) fx.dropHazard(h);
   hazardMeshes = new Set();
 }
@@ -141,7 +145,7 @@ function enterTitle() {
     scene.add(a);
     game.showcase = [a];
   }
-  $('#title-hint').textContent = { cell: '你是一顆細胞：吃比你小的、躲比你大的', aqua: '你是一條小魚：吃小的、咬大的、打倒滄龍上岸', land: '只用搖桿移動　攻擊全自動　打倒大王吸收牠的特徵' }[stageOf()];
+  $('#title-hint').textContent = ''; // 開發者要求：不寫怎麼玩
   $('#btn-continue').textContent = hasProgress() ? '繼續進化' : '開始進化';
   $('#btn-new').classList.toggle('hidden', !hasProgress());
   show('screen-title');
@@ -187,7 +191,7 @@ function enterHub() {
     <div class="tagline" style="margin-top:8px">地上獸群（打 ${HERDS.kills.join('／')} 隻升 Lv1／2／3，只限這局）</div>
     ${Object.values(ANIMALS).map((a) => `<div class="moveline"><b>${a.name}</b>${a.trait}：${a.desc}</div>`).join('')}
     ${earlyLines(g)}`;
-  $('.hub-note').textContent = '只用搖桿移動，攻擊全自動。撿基因升級（只限這局），打倒大王可以永久吸收牠的特徵。';
+  $('.hub-note').textContent = '';
   show('screen-hub');
 }
 
@@ -199,32 +203,14 @@ function earlyLines(g) {
   return lines.length ? `<div class="tagline" style="margin-top:8px">細胞／水生帶上來的特徵</div>${lines.join('')}` : '';
 }
 
-// 細胞／水生階段的巢穴
+// 細胞／水生階段的巢穴：只留生物和已經擁有的特徵（開發者要求：不寫怎麼玩、不寫特徵介紹）
 function stageHub(g) {
-  const st = stageOf();
   const owned = Object.keys(g.cellTraits || {});
-  if (st === 'cell') {
-    $('#hub-me').innerHTML = `<div class="tagline">細胞特徵（吃到發光的特殊細胞就拿到，長到夠大進化時全部帶走）</div>
-      ${Object.entries(CELL_TRAITS).map(([id, t]) => `<div class="moveline"><b>${t.name}</b>${t.cellDesc}　→ 上岸後：${t.landDesc}</div>`).join('')}`;
-    $('#hub-rec').innerHTML = `<div class="tagline">怎麼玩</div>
-      <div class="moveline"><b>綠色</b>比你小，碰到就吃掉</div>
-      <div class="moveline"><b>紅色</b>比你大，被碰到會被吃掉！</div>
-      <div class="moveline"><b>黃色</b>差不多大，吃不掉也不會被吃</div>
-      <div class="moveline"><b>目標</b>長到 ${CELL.goalR / CELL.startR} 倍大就進化成水生生物</div>
-      <div class="moveline"><b>嘗試次數</b>${g.cellTries || 0}</div>`;
-    $('.hub-note').textContent = '只用搖桿移動。吃比你小的、躲比你大的，長大到可以進化！';
-  } else {
-    $('#hub-me').innerHTML = `<div class="tagline">從細胞帶來的特徵</div>
-      ${owned.length ? owned.map((id) => `<div class="moveline"><b>${CELL_TRAITS[id].name}</b>${CELL_TRAITS[id].cellDesc}</div>`).join('') : '<div class="moveline">沒有帶特徵上來</div>'}
-      <div class="tagline" style="margin-top:8px">打倒滄龍可以選一個水生特徵（一生只有一次）</div>
-      ${Object.values(AQUA_TRAITS).map((t) => `<div class="moveline"><b>${t.name}</b>上岸後：${t.landDesc}</div>`).join('')}`;
-    $('#hub-rec').innerHTML = `<div class="tagline">怎麼玩</div>
-      <div class="moveline"><b>綠色</b>小很多，碰到直接吃掉</div>
-      <div class="moveline"><b>紅色</b>比你大，會咬你；你會自動咬附近的東西</div>
-      <div class="moveline"><b>滄龍</b>長到夠大就會出現；看到紅色預告要閃開！</div>
-      <div class="moveline"><b>嘗試次數</b>${g.aquaTries || 0}</div>`;
-    $('.hub-note').textContent = '只用搖桿移動，會自動咬。吃小的長大、打倒滄龍就能上岸！';
-  }
+  const chips = owned.map((id) => `<span class="chip">${CELL_TRAITS[id].name}</span>`).join('') || '<span class="chip">還沒有特徵</span>';
+  $('#hub-me').innerHTML = `<div class="tagline">你的特徵</div><div class="chips">${chips}</div>`;
+  const tries = stageOf() === 'cell' ? g.cellTries || 0 : g.aquaTries || 0;
+  $('#hub-rec').innerHTML = `<div class="tagline">紀錄</div><div class="moveline"><b>嘗試次數</b>${tries}</div>`;
+  $('.hub-note').textContent = '';
 }
 
 // ---- 一局 ----
@@ -268,14 +254,35 @@ function startStageRun() {
   updateStageHud();
 }
 
+// ---- 吃東西：被吸進嘴裡 ----
+const swallowMat = { food: swallowMaterials.color(0xfff27a, { emissive: 0x665a10 }), cell: swallowMaterials.color(0x7affa0, { transparent: true, opacity: 0.8 }) };
+const blobGeo = new THREE.IcosahedronGeometry(1, 1), foodGeo = new THREE.OctahedronGeometry(1, 0);
+function cellMouth() { const p = game.run.player; return { x: p.x, y: p.r * 0.6, z: p.z }; }
+function fishMouth() { const p = game.run.player; return { x: p.x + Math.cos(p.facing) * p.r, y: 0.5 * p.r + 0.3, z: p.z + Math.sin(p.facing) * p.r }; }
+function landMouth() {
+  const p = game.run.player, sc = creatureSpecies(game.genome).scale;
+  return { x: p.x + Math.cos(p.facing) * 1.7 * sc, y: 1.2 * sc, z: p.z + Math.sin(p.facing) * 1.7 * sc };
+}
+
 function handleStageEvents(events) {
   const r = game.run;
   for (const ev of events) {
     switch (ev.type) {
-      case 'eatFood': play('ui', { volume: 0.2, rate: 1.8 }, 0.08); break;
-      case 'eatCell': case 'eat':
-        fx.burst(ev.x, 0.6, ev.z, false, undefined, 0.5); play('bite', { volume: 0.5, rate: 1.3 }, 0.08);
+      case 'eatFood':
+        swallow.add(new THREE.Mesh(foodGeo, swallowMat.food), { x: ev.x, y: 0.25, z: ev.z }, CELL.foodR, cellMouth, 0.18);
+        play('ui', { volume: 0.2, rate: 1.8 }, 0.08);
         break;
+      case 'eatCell':
+        swallow.add(new THREE.Mesh(blobGeo, ev.trait ? swallowMaterials.color(CELL_TRAITS[ev.trait].color) : swallowMat.cell), { x: ev.x, y: ev.r * 0.6, z: ev.z }, ev.r, cellMouth, 0.3);
+        play('bite', { volume: 0.5, rate: 1.3 }, 0.08);
+        break;
+      case 'eat': {
+        const mesh = aquaView.meshes[ev.kind];
+        if (mesh) swallow.add(new THREE.Mesh(mesh.geometry, swallowMaterials.vertex), { x: ev.x, y: 0.3, z: ev.z }, SEA_CREATURES[ev.kind].r, fishMouth, 0.28);
+        play('bite', { volume: 0.5, rate: 1.3 }, 0.08);
+        break;
+      }
+      case 'reachShore': startAquaToLand(); break;
       case 'cellTrait': {
         const t = CELL_TRAITS[ev.id];
         banner(`吃到「${t.name}」！\n${t.cellDesc}`, true); setTimeout(() => banner(''), 1800);
@@ -319,6 +326,100 @@ function updateStageHud() {
   $('#animal-chips').innerHTML = ids.map((id) => `<span>${CELL_TRAITS[id].name}</span>`).join('');
 }
 
+// ---- 三個階段之間的連結（開發者選定：世界連在一起，只有第一次過關會看到）----
+const clamp01 = (x) => Math.max(0, Math.min(1, x));
+const smooth = (x) => x * x * (3 - 2 * x);
+function startCellToAqua() {
+  const p = game.run.player;
+  game.mode = 'transition'; input.setEnabled(false); show(null);
+  game.trans = { kind: 'cellToAqua', t: 0, p: { x: p.x, z: p.z }, r: p.r, morphed: false };
+  // 水滴就在珊瑚礁正中間：兩個世界同時顯示，水滴這層慢慢縮小
+  world = 'aqua';
+  reefWorld.root.visible = true; reefWorld.showBeach(false);
+  scene.fog = reefWorld.fog; scene.background = reefWorld.bg;
+  cellLayer.position.set(-p.x, 0.08, -p.z);
+  cellWorld.root.traverse((o) => { if (o.material && o.userData.op0 === undefined) { o.userData.op0 = o.material.opacity; o.userData.tr0 = o.material.transparent; o.material.transparent = true; } });
+  fx.pillar(0, 0, 0x5cffb0, 10);
+  banner('進化！', true); setTimeout(() => banner(''), 1400);
+  play('win');
+}
+
+function startAquaToLand() {
+  game.mode = 'transition'; input.setEnabled(false); show(null);
+  game.trans = { kind: 'aquaToLand', t: 0, switched: false };
+  play('start', { volume: 0.8, rate: 0.8 });
+}
+
+function transitionFrame(dt, realDt) {
+  const tr = game.trans;
+  tr.t += realDt;
+  if (tr.kind === 'cellToAqua') {
+    const T = 4.2, u = clamp01(tr.t / T), z = smooth(clamp01((u - 0.08) / 0.62));
+    const sc = 0.035 ** z;
+    cellLayer.scale.setScalar(sc);
+    cellLayer.position.set(-tr.p.x * sc, 0.08, -tr.p.z * sc);
+    const fade = clamp01((u - 0.5) / 0.22);
+    cellWorld.root.traverse((o) => { if (o.material && o.userData.op0 !== undefined) o.material.opacity = o.userData.op0 * (1 - fade); });
+    if (u >= 0.7 && !tr.morphed) { // 細胞變成小魚
+      tr.morphed = true;
+      cellView.clear(); cellWorld.root.visible = false;
+      game.run = createAquaRun(game.genome, (Math.random() * 2 ** 32) >>> 0);
+      game.biteAnim = 0;
+      fx.shockwave(0, 0, 0x5cffb0, 4); fx.burst(0, 0.5, 0, true, undefined, 0.6);
+      play('start', { volume: 0.9, rate: 1.3 });
+    }
+    if (tr.morphed) {
+      aquaView.update(game.run, game.t, 0);
+      const k = clamp01((tr.t - T * 0.7) / 0.45);
+      aquaView.player.scale.multiplyScalar(1 + 2.70158 * (k - 1) ** 3 + 1.70158 * (k - 1) ** 2); // 彈出來
+    }
+    const h0 = 0.42 + 0.3 * tr.r, h1 = 0.5 + 0.28 * AQUA.startR, h = h0 + (h1 - h0) * z;
+    rig.height = rig.baseH * h; rig.back = rig.baseB * h;
+    rig.update({ x: 0, z: 0 }, null, realDt);
+    reefWorld.update(game.t);
+    if (u >= 1) {
+      cellLayer.scale.setScalar(1); cellLayer.position.set(0, 0, 0);
+      cellWorld.root.traverse((o) => { if (o.material && o.userData.op0 !== undefined) { o.material.opacity = o.userData.op0; o.material.transparent = o.userData.tr0; delete o.userData.op0; } });
+      game.trans = null;
+      game.mode = 'run'; show(null); input.setEnabled(true);
+      banner('長大、打倒滄龍！', true); setTimeout(() => banner(''), 1500);
+      updateStageHud();
+    }
+  } else if (tr.kind === 'aquaToLand') {
+    const T = 3.4;
+    if (!tr.switched) { // 魚爬上沙灘
+      const p = game.run.player;
+      p.z += 3 * realDt; p.facing = Math.PI / 2;
+      aquaView.update(game.run, game.t, 0);
+      rig.update(p, null, realDt);
+      reefWorld.update(game.t);
+      if (tr.t > 0.9) $('#whiteout').classList.add('on');
+      if (tr.t > 1.5) { // 白光中換成上岸的世界：一隻小爬蟲站在海邊
+        tr.switched = true;
+        startRun();
+        game.mode = 'transition'; input.setEnabled(false); show(null);
+        game.run.player.x = 0; game.run.player.z = MAP.radius - 12; game.run.player.facing = -Math.PI / 2; // 海邊（避開岩石）
+        rig.ready = false;
+        $('#whiteout').classList.remove('on');
+        fx.pillar(0, MAP.radius - 12, 0x5cffb0, 9);
+      }
+    } else { // 爬蟲往陸地走幾步
+      const p = game.run.player, pm = game.player;
+      p.z -= 1.6 * realDt;
+      pm.position.set(p.x, 0, p.z); pm.rotation.y = -p.facing;
+      pm.userData.animate('walk', game.t, 0, 1);
+      game.halo.position.set(p.x, 0.06, p.z);
+      rig.update(p, null, realDt);
+      arena.update(game.t, rig.focus);
+      if (tr.t >= T) {
+        game.trans = null;
+        game.mode = 'run'; show(null); input.setEnabled(true);
+        banner('上岸了！', true); setTimeout(() => banner(''), 1500);
+      }
+    }
+  }
+}
+
 function stageFrame(dt, realDt) {
   const r = game.run;
   if (game.mode === 'run') {
@@ -344,14 +445,20 @@ function stageFrame(dt, realDt) {
   if (game.shake > 0) { rig.shake(game.shake); game.shake = Math.max(0, game.shake - realDt * 2); }
   worldUpdate(game.t, rig.focus);
   updateStageHud();
-  const b = r.boss, el = $('#foe-arrow');
+  const b = r.boss || (r.shore ? { x: 0, z: AQUA.radius + 4 } : null), el = $('#foe-arrow'); // 上岸模式：箭頭指向沙灘
   const a = b && game.mode === 'run' ? rig.offscreenArrow(b, window.innerWidth, window.innerHeight) : null;
   el.style.display = a ? 'block' : 'none';
   if (a) el.style.transform = `translate(${a.x}px, ${a.y}px) rotate(${a.angle}rad)`;
 }
 
 function endStageRun() {
-  if (game.mode === 'result') return;
+  if (game.mode === 'result' || game.mode === 'transition') return;
+  if (game.run.kind === 'cell' && game.run.won) { // 第一次（也是唯一一次）過關：直接進化到水生，不跳結算
+    game.genome = completeCell(game.genome, game.run.gained);
+    saveGenome();
+    startCellToAqua();
+    return;
+  }
   game.mode = 'result';
   input.setEnabled(false);
   const r = game.run;
@@ -470,6 +577,12 @@ function handleEvents(events) {
         else if (ev.dmg >= 20) floater(ev.x, 1.8, ev.z, `-${ev.dmg}`);
         break;
       case 'kill':
+        if (ev.swallow && swarm.meshes[ev.kind]) { // 被咬死：吸進嘴裡
+          const sc = ANIMALS[ev.kind] ? 1 : ENEMIES[ev.kind].radius / 0.6;
+          swallow.add(new THREE.Mesh(swarm.meshes[ev.kind].geometry, swallowMaterials.vertex), { x: ev.x, y: 0.2, z: ev.z }, sc, landMouth, 0.26);
+          play('bite', { volume: 0.4, rate: 1.2 }, 0.06);
+          break;
+        }
         gibs.spawn(ev.x, ev.z, (ENEMIES[ev.kind] || ANIMALS[ev.kind])?.color ?? 0x888888, ev.dir ?? 0, ev.heavy || !!ANIMALS[ev.kind]);
         if (ev.heavy) fx.burst(ev.x, 0.6, ev.z, false, undefined, 0.4);
         play('hit', { volume: 0.35, rate: 1.3 }, 0.05);
@@ -538,9 +651,11 @@ function openCards() {
       addCard(list, `<span class="badge">水生特徵</span><div class="n">${o.name}</div><div class="d">上岸後：${o.landDesc}</div>`, () => {
         game.genome = completeAqua(game.genome, o.id);
         saveGenome();
-        game.run.paused = null;
         play('win');
-        endStageRun();
+        startShore(game.run); // 珊瑚礁南邊出現沙灘，游過去上岸
+        reefWorld.showBeach(true);
+        game.mode = 'run'; show(null); input.setEnabled(true);
+        banner('游到沙灘上岸！', true); setTimeout(() => banner(''), 2200);
       });
     }
   } else {
@@ -725,6 +840,8 @@ function frame(now) {
     camera.position.set(0, 4.2 * sc, 9.5 * sc);
     camera.lookAt(0, 1.3 * sc, 0);
     worldUpdate(game.t, { x: 0, z: 0 });
+  } else if (game.mode === 'transition' && game.trans) {
+    transitionFrame(dt, realDt);
   } else if (game.run && game.run.kind) {
     stageFrame(dt, realDt);
   } else if (game.run && game.player) {
@@ -795,6 +912,7 @@ function frame(now) {
   }
 
   fx.update(dt);
+  swallow.update(realDt);
   gibs.update(dt);
   outline.render(scene, camera);
   requestAnimationFrame(frame);
