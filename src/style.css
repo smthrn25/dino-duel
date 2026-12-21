@@ -273,3 +273,7 @@ h2 { margin: 0; font-size: 22px; font-weight: 800; letter-spacing: 4px; text-sha
 .absorb .swap { margin-top: 6px; font-size: 11px; color: #ff9fb6; }
 .slotrow .src { display: inline-block; font-size: 10px; padding: 0 6px; margin-right: 4px; border-radius: 8px; background: rgba(255,211,107,.18); color: var(--gold); }
 .slotrow.empty { opacity: .55; }
+
+/* 上岸時的白光 */
+#whiteout { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; transition: opacity .55s; z-index: 50; }
+#whiteout.on { opacity: 1; }

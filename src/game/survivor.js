@@ -205,7 +205,7 @@ function updateWeapons(run, dt) {
       const t = nearestTarget(run, s.range);
       if (t) {
         p.facing = Math.atan2(t.z - p.z, t.x - p.x);
-        damage(run, t, s.dmg * (id === 'bite' ? p.biteMult || 1 : 1), { kb: 1.5 });
+        damage(run, t, s.dmg * (id === 'bite' ? p.biteMult || 1 : 1), { kb: 1.5, swallow: true });
         run.events.push({ type: 'fire', weapon: id, x: t.x, z: t.z, fromX: p.x, fromZ: p.z });
         fired = true;
       }
@@ -218,7 +218,7 @@ function updateWeapons(run, dt) {
           const d = Math.sqrt(dist2(p, e)) - e.radius;
           if (d > s.range) continue;
           const a = Math.atan2(e.z - p.z, e.x - p.x) - p.facing;
-          if (Math.abs(Math.atan2(Math.sin(a), Math.cos(a))) <= half || d < 0.5) damage(run, e, s.dmg, { kb: s.knockback || 4, stun: s.stun || 0 });
+          if (Math.abs(Math.atan2(Math.sin(a), Math.cos(a))) <= half || d < 0.5) damage(run, e, s.dmg, { kb: s.knockback || 4, stun: s.stun || 0, swallow: true });
         }
         run.events.push({ type: 'fire', weapon: id, x: p.x, z: p.z, dir: p.facing, range: s.range, arc: s.arc });
         fired = true;
@@ -377,7 +377,7 @@ function updateDash(run, dt) {
   }
 }
 
-function damage(run, e, dmg, { kb = 0, stun = 0, from = run.player, quiet = false } = {}) {
+function damage(run, e, dmg, { kb = 0, stun = 0, from = run.player, quiet = false, swallow = false } = {}) {
   if (e.dead) return;
   const amount = Math.round(dmg * run.player.might * (e.boss ? run.player.bossDmg : 1));
   e.hp -= amount;
@@ -400,7 +400,7 @@ function damage(run, e, dmg, { kb = 0, stun = 0, from = run.player, quiet = fals
       if (e.animal) animalKilled(run, e);
       run.gems.push({ x: e.x, z: e.z, xp: e.xp, pull: false });
       const a = Math.atan2(e.z - from.z, e.x - from.x);
-      run.events.push({ type: 'kill', x: e.x, z: e.z, kind: e.kind, heavy: amount >= 22 || kb >= 5, dir: a });
+      run.events.push({ type: 'kill', x: e.x, z: e.z, kind: e.kind, heavy: amount >= 22 || kb >= 5, dir: a, swallow }); // swallow：被咬死 → 畫面上吸進嘴裡
     }
   }
 }

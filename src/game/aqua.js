@@ -62,7 +62,11 @@ export function stepAqua(run, input, dt) {
     p.x += (mx / l) * sp * dt; p.z += (mz / l) * sp * dt;
     p.facing = Math.atan2(mz, mx);
   }
-  confine(p, p.r);
+  if (run.shore && Math.abs(p.x) < AQUA.shoreHalf && p.z > 0) { // 上岸模式：南邊開口可以游出去
+    const max = AQUA.radius + 8;
+    if (p.z > max) p.z = max;
+    if (p.z > AQUA.radius + 2 && !run.reachedShore) { run.reachedShore = true; run.events.push({ type: 'reachShore', x: p.x, z: p.z }); }
+  } else confine(p, p.r);
 
   // 自動咬：最近、在嘴邊的生物（或滄龍）
   p.biteCd -= dt;
@@ -110,6 +114,14 @@ export function stepAqua(run, input, dt) {
 
   if (p.hp <= 0 && !run.over) { run.over = true; run.events.push({ type: 'aquaDeath', x: p.x, z: p.z }); }
   return run;
+}
+
+// 打倒滄龍、選完水生特徵後：南邊出現沙灘，游過去就上岸（大的生物都散開，不會再咬你）
+export function startShore(run) {
+  run.paused = null;
+  run.shore = true;
+  run.creatures = run.creatures.filter((c) => c.r <= run.player.r * run.player.eatEdge);
+  run.spawnAcc = -1e9;
 }
 
 function eat(run, c) {

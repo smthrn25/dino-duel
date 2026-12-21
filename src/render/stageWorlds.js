@@ -123,6 +123,23 @@ export function buildReefWorld(scene, { radius }) {
   }
   const bubbles = drifting(120, radius, 10, 0xe8fbff, 0.18, 0.6);
   root.add(bubbles);
+  // 沙灘：打倒滄龍後才出現在南邊（游過去就上岸）
+  const beach = new THREE.Group();
+  beach.visible = false;
+  const sand = noOutline(new THREE.Mesh(new THREE.PlaneGeometry(26, 26), flat(0xf0dca0)));
+  sand.rotation.x = -Math.PI / 2; sand.position.set(0, 0.06, radius + 13);
+  const wet = noOutline(new THREE.Mesh(new THREE.PlaneGeometry(26, 3), flat(0xd8c088)));
+  wet.rotation.x = -Math.PI / 2; wet.position.set(0, 0.07, radius + 1.5);
+  const foam = noOutline(new THREE.Mesh(new THREE.PlaneGeometry(26, 0.8), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.7 })));
+  foam.rotation.x = -Math.PI / 2; foam.position.set(0, 0.08, radius);
+  beach.add(sand, wet, foam);
+  for (let i = 0; i < 4; i++) { // 沙灘上幾棵棕櫚
+    const x = (i % 2 ? 1 : -1) * (6 + (i > 1 ? 3 : 0)), z = radius + 6 + i * 2;
+    const tr = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.3, 4.5, 6), flat(0x9a7a50)); tr.position.set(x, 2.25, z); beach.add(tr);
+    for (let k = 0; k < 5; k++) { const fr = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.06, 0.5), flat(0x4f9e44)); fr.position.set(x + Math.cos(k * 1.26) * 0.9, 4.5, z + Math.sin(k * 1.26) * 0.9); fr.rotation.set(0, -k * 1.26, -0.35); beach.add(fr); }
+  }
+  root.add(beach);
+  const showBeach = (on) => { beach.visible = on; };
   const update = (t) => {
     for (const m of caustics) {
       const [x, z, s, k] = m.userData.base;
@@ -133,5 +150,5 @@ export function buildReefWorld(scene, { radius }) {
     for (let i = 0; i < sd.length; i++) p.setY(i, 0.3 + ((t * 0.8 + sd[i]) % 10));
     p.needsUpdate = true;
   };
-  return { root, fog, bg, update };
+  return { root, fog, bg, update, showBeach };
 }
